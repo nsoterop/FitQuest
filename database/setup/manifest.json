@@ -94,5 +94,13 @@
   {
     "file": "20261026182728_account_weight_units.sql",
     "sha256": "380d3e43a2df9957ebe49e33432464728048a1d7313b2ecf375c1d8a197c0e2d"
+  },
+  {
+    "file": "20261220180000_coaching_drafts.sql",
+    "sha256": "155fe10b836e9db5d682f1e4683833beb050dcd9bd649ff61e77856fd3096483"
+  },
+  {
+    "file": "20261220232608_raise_evaluation_cap_to_half_dollar.sql",
+    "sha256": "a8934bef6d50120a6b738ce76bb402fe665bb7bab145a8078a29eb8f22e36acb"
   }
 ]

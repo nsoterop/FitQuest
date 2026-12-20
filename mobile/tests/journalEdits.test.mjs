@@ -13,8 +13,10 @@ registerHooks({
     }
   },
 });
-const { journalSourceKey, editedDocument, acknowledgeJournal } =
+const { journalSourceKey, editedDocument, acknowledgeJournal, journalProjection } =
   await import('../src/features/journal/journalEdits.ts');
+const { emptyRun, runInputs, runPaceLabel, runTotalsLabel, convertRunDistance, isRunningActivity } =
+  await import('../src/features/journal/runEdits.ts');
 function fixture() {
   const document = {
     version: 1,
@@ -49,6 +51,80 @@ function fixture() {
     savedAt: 1,
   };
 }
+test('run edits retain hours and seconds across autosave, finish once and can reopen or clear', () => {
+  const d = fixture();
+  d.document.version = 2;
+  d.document.results[0].notes = '';
+  d.document.results[0].groups[0].confirmed = false;
+  d.document.run = { ...emptyRun };
+  assert.deepEqual(Object.values(runInputs(emptyRun, {})), ['', '', '', '']);
+  assert.equal(isRunningActivity('Walk/jog intervals + mobility'), true);
+  assert.equal(isRunningActivity('Incline walk and calf raises'), false);
+  d.fields = { ...runInputs(emptyRun, {}), 'run:distance': '3.10', 'run:minutes': '30' };
+  const initial = journalProjection(d);
+  assert.equal(initial.document.run.recorded, false);
+  assert.equal(runPaceLabel(initial.document.run), '9:41 /mi');
+  let draft = acknowledgeJournal(d, d, { ...d.journal, revision: 2, document: initial.document });
+  assert.deepEqual(Object.values(runInputs(draft.document.run, draft.fields)), [
+    '3.10',
+    '',
+    '30',
+    '',
+  ]);
+  draft.fields = { ...draft.fields, 'run:hours': '1', 'run:minutes': '2', 'run:seconds': '03' };
+  const draftTotals = journalProjection(draft).document.run;
+  assert.equal(draftTotals.elapsedSeconds, 3723);
+  assert.equal(draftTotals.recorded, false);
+  assert.equal(convertRunDistance(convertRunDistance(3.1, 'mi', 'km'), 'km', 'mi'), 3.1);
+  draft.document.outcome = 'finished';
+  draft.finishRequested = true;
+  const row = draft.document.results[0];
+  const range = `${row.id}:${row.groups[0].id}:reps`;
+  draft.fields[range] = '8–10';
+  assert.equal(journalProjection(draft).document.run.recorded, false);
+  delete draft.fields[range];
+  const finished = journalProjection(draft);
+  assert.equal(finished.document.run.recorded, true);
+  assert.match(runTotalsLabel(finished.document.run), /3\.1 mi · 1:02:03 · /);
+  draft = acknowledgeJournal(draft, draft, {
+    ...draft.journal,
+    revision: 3,
+    document: finished.document,
+  });
+  assert.deepEqual(draft.fields, {});
+  draft.document.outcome = 'in_progress';
+  assert.equal(journalProjection(draft).document.run.elapsedSeconds, 3723);
+  draft.document.run = null;
+  assert.equal(journalProjection(draft).document.run, null);
+  assert.equal(journalProjection(draft).document.results[0].groups[0].confirmed, false);
+});
+
+test('malformed duration is retained for correction instead of recording a different pace', () => {
+  const d = fixture();
+  d.document = {
+    ...d.document,
+    version: 2,
+    results: [],
+    run: {
+      distance: 5,
+      unit: 'km',
+      elapsedSeconds: 3630,
+      recorded: false,
+    },
+  };
+  d.fields = { 'run:minutes': '60' };
+  const projected = journalProjection(d);
+  assert.equal(runPaceLabel(projected.document.run), '—');
+  const draft = acknowledgeJournal(d, d, { ...d.journal, document: projected.document });
+  assert.deepEqual(Object.values(runInputs(draft.document.run, draft.fields)), [
+    '5',
+    '1',
+    '60',
+    '30',
+  ]);
+  draft.fields['run:minutes'] = '12';
+  assert.equal(journalProjection(draft).document.run.elapsedSeconds, 4350);
+});
 test('reproduces JSONB key-order lookup loss; exact semantic source identity excludes other sessions and revisions', () => {
   const a = fixture().source,
     b = { date: a.date, sessionIndex: a.sessionIndex, revision: a.revision, planId: a.planId };

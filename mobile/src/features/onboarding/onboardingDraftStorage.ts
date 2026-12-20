@@ -13,6 +13,28 @@ const storage = secureSessionStorage({
 });
 export const privateLibraryDrafts = libraryDrafts(storage);
 export const privateFoodDrafts = foodDrafts(storage);
+const coachingKey = (userId: string) => `coaching.${userId}`;
+export type CoachingLocalDraft = { text: string; pending: string | null };
+export const privateCoachingDrafts = {
+  async read(userId: string): Promise<CoachingLocalDraft> {
+    const raw = await storage.getItem(coachingKey(userId));
+    if (!raw) return { text: '', pending: null };
+    const value = JSON.parse(raw);
+    if (
+      typeof value?.text !== 'string' ||
+      value.text.length > 4000 ||
+      !(value.pending === null || typeof value.pending === 'string')
+    )
+      throw new Error('Invalid draft');
+    return value;
+  },
+  write(userId: string, draft: CoachingLocalDraft) {
+    return storage.setItem(coachingKey(userId), JSON.stringify(draft));
+  },
+  clear(userId: string) {
+    return storage.removeItem(coachingKey(userId));
+  },
+};
 const intake = onboardingDrafts(storage);
 export const privateDrafts = {
   ...intake,
@@ -21,6 +43,7 @@ export const privateDrafts = {
     if (conversationId === undefined) {
       await privateFoodDrafts.clear(userId);
       await privateLibraryDrafts.clear(userId);
+      await privateCoachingDrafts.clear(userId);
     }
   },
 };

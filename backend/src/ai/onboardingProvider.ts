@@ -27,7 +27,7 @@ export interface OnboardingProvider {
   capMicro: number;
   purpose?: 'app' | 'evaluation';
   prepare(input: ModelInput): { body: string; reserveMicro: number };
-  call(body: string, signal: AbortSignal): Promise<ProviderResult>;
+  call(body: string, signal: AbortSignal, boundedOutput?: number): Promise<ProviderResult>;
   cost(usage: Usage): number;
 }
 export const promptVersion = 'onboarding-v14',
@@ -192,7 +192,7 @@ export function openAIProvider(
       };
     },
     cost,
-    async call(body, signal) {
+    async call(body, signal, boundedOutput) {
       let diagnostic: ProviderDiagnostic = {};
       try {
         const request = JSON.parse(body);
@@ -206,8 +206,10 @@ export function openAIProvider(
           'document_week_v4',
           'document_result_v1',
         ].includes(request.text?.format?.name);
-        const outputLimit = weekly ? weeklyLimits.outputTokens : limits.output;
+        const outputLimit = boundedOutput ?? (weekly ? weeklyLimits.outputTokens : limits.output);
         if (
+          (boundedOutput !== undefined &&
+            (!Number.isSafeInteger(boundedOutput) || boundedOutput < 1 || boundedOutput > 8000)) ||
           request.max_output_tokens !== outputLimit ||
           Buffer.byteLength(body) > (weekly ? weeklyLimits.inputBytes : 48000)
         )
@@ -255,7 +257,9 @@ export function openAIProvider(
           const part = await reader.read();
           if (part.done) break;
           bytes += part.value.byteLength;
-          if (bytes > (weekly ? weeklyLimits.responseBytes : 64000)) {
+          if (
+            bytes > (weekly || boundedOutput !== undefined ? weeklyLimits.responseBytes : 64000)
+          ) {
             await reader.cancel();
             return {
               failure: 'provider_error',

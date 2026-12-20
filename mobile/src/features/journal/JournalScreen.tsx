@@ -19,6 +19,7 @@ import {
   type JournalReceipt,
   type JournalResult,
   type JournalSource,
+  type RunDistanceUnit,
 } from '../../../../backend/src/shared/journalContract';
 import { privateJournalDrafts } from './journalStorage';
 import type { JournalDraft } from './journalDraft';
@@ -32,6 +33,17 @@ import {
   finishVisibleSets,
 } from './journalSets';
 import { acknowledgeJournal, journalProjection, journalSourceKey } from './journalEdits';
+import { JournalRun } from './JournalRun';
+import {
+  convertRunDistance,
+  emptyRun,
+  isRunField,
+  isRunningActivity,
+  projectRun,
+  runInputs,
+  runTotalsLabel,
+  type RunField,
+} from './runEdits';
 type Access = {
   userId: string;
   accessToken: () => Promise<string>;
@@ -88,7 +100,8 @@ function JournalEditor({
     [menu, setMenu] = useState<string | null>(null),
     [latest, setLatest] = useState<Journal | null>(null),
     [newName, setNewName] = useState(''),
-    [adding, setAdding] = useState(false);
+    [adding, setAdding] = useState(false),
+    [runOpen, setRunOpen] = useState(false);
   const current = useRef<JournalDraft | null>(null),
     live = useRef(true),
     lock = useRef(false),
@@ -140,6 +153,29 @@ function JournalEditor({
       }
       change({ ...d, document, fields: { ...d.fields, [key]: value } });
     }
+  }
+  function runChange(field: RunField, value: string) {
+    const d = current.current;
+    if (d?.document?.outcome !== 'in_progress') return;
+    const run = { ...(d.document.run ?? emptyRun), recorded: false };
+    const fields = { ...d.fields, ...runInputs(run, d.fields), [field]: value };
+    change({ ...d, document: { ...d.document, run }, fields });
+  }
+  function runUnitChange(unit: RunDistanceUnit) {
+    const d = current.current;
+    if (d?.document?.outcome !== 'in_progress') return;
+    const run = d.document.run ?? emptyRun;
+    const { run: projected } = projectRun(run, d.fields);
+    const fields = { ...d.fields };
+    if (projected.distance !== null)
+      fields['run:distance'] = String(convertRunDistance(projected.distance, run.unit, unit));
+    change({ ...d, document: { ...d.document, run: { ...run, unit, recorded: false } }, fields });
+  }
+  function clearRun() {
+    const d = current.current;
+    if (d?.document?.outcome !== 'in_progress') return;
+    const fields = Object.fromEntries(Object.entries(d.fields).filter(([key]) => !isRunField(key)));
+    change({ ...d, document: { ...d.document, run: null }, fields });
   }
   useEffect(() => {
     live.current = true;
@@ -261,12 +297,18 @@ function JournalEditor({
         document: prepared,
         baseline: structuredClone(prepared),
         pending: null,
-        fields: old?.fields ?? {},
+        fields: Object.fromEntries(
+          Object.entries(old?.fields ?? {}).filter(
+            ([key]) => !isRunField(key) || old?.journal?.revision === j.revision,
+          ),
+        ),
         dirty: false,
         savedAt: Date.now(),
       };
       const changedWithRaw =
-        !!old?.journal && Object.keys(old.fields).length > 0 && old.journal.revision !== j.revision;
+        !!old?.journal &&
+        Object.keys(loaded.fields).length > 0 &&
+        old.journal.revision !== j.revision;
       const d = changedWithRaw
         ? { ...old!, pending: null, dirty: true, conflicted: true }
         : old && current.current && current.current !== old
@@ -442,6 +484,8 @@ function JournalEditor({
   function requestOutcome(outcome: 'finished' | 'in_progress') {
     const d = current.current;
     if (!d?.document) return;
+    if (outcome === 'finished' && d.document.run && projectRun(d.document.run, d.fields).unfinished)
+      return;
     const next =
       outcome === 'finished'
         ? finishVisibleSets(d, unitRef.current)
@@ -462,6 +506,15 @@ function JournalEditor({
   const doc = draft?.document,
     savedDoc = draft?.journal?.document,
     blocked = !editable;
+  const showRunEditor =
+    doc &&
+    (doc.outcome === 'in_progress' || draft?.finishRequested) &&
+    (runOpen ||
+      !!doc?.run ||
+      isRunningActivity(doc.title) ||
+      doc.results.some((r) => !r.removed && isRunningActivity(r.name)));
+  const savedRun = savedDoc?.run;
+  const runUnfinished = !!doc?.run && !!draft && projectRun(doc.run, draft.fields).unfinished;
   function rowChange(id: string, fn: (r: JournalResult) => void) {
     if (!current.current?.document) return;
     const next = structuredClone(current.current.document);
@@ -472,6 +525,21 @@ function JournalEditor({
     if (!draft?.document || !latest) return;
     const document = structuredClone(draft.document);
     const prepared = editableJournal(latest, operationId);
+    const localRun = document.run ? projectRun(document.run, draft.fields) : null;
+    const baseRun = draft.baseline?.run ?? emptyRun;
+    const editedRun = localRun?.run ?? emptyRun;
+    const keepRun =
+      !!localRun?.invalid.length ||
+      editedRun.distance !== baseRun.distance ||
+      editedRun.elapsedSeconds !== baseRun.elapsedSeconds ||
+      editedRun.unit !== baseRun.unit ||
+      editedRun.recorded !== baseRun.recorded;
+    const fields = { ...draft.fields };
+    if (!keepRun) {
+      for (const key of Object.keys(fields)) if (isRunField(key)) delete fields[key];
+      if (prepared.run === undefined) delete document.run;
+      else document.run = prepared.run;
+    }
     for (const r of prepared.results) {
       const mine = document.results.find((x) => x.id === r.id);
       if (!mine) document.results.push(r);
@@ -483,6 +551,7 @@ function JournalEditor({
       journal: latest,
       baseline: prepared,
       document,
+      fields,
       pending: null,
       dirty: true,
       conflicted: false,
@@ -530,6 +599,7 @@ function JournalEditor({
           <Notice title="Saved version">
             Revision {latest.revision} · {latest.document.outcome} · {latest.document.performedDate}
             {'\n'}Notes: {latest.document.notes || 'None'}
+            {latest.document.run && `\nRun summary: ${runTotalsLabel(latest.document.run)}`}
           </Notice>
           {latest.document.results.map((r) => (
             <Text key={r.id} style={ui.copy}>
@@ -556,6 +626,7 @@ function JournalEditor({
         <>
           {Object.entries(draft.fields)
             .filter(([key]) => {
+              if (isRunField(key)) return false;
               const [rowId, groupId, field] = key.split(':');
               return (
                 field === 'sets' ||
@@ -641,6 +712,31 @@ function JournalEditor({
               </ExerciseInfo>
             </View>
           )}
+          {showRunEditor ? (
+            <JournalRun
+              run={doc.run ?? emptyRun}
+              fields={draft.fields}
+              stacked={stacked}
+              disabled={blocked || doc.outcome !== 'in_progress'}
+              onChange={runChange}
+              onUnit={runUnitChange}
+              onClear={clearRun}
+            />
+          ) : doc.outcome === 'in_progress' ? (
+            <Action label="Add run" secondary disabled={blocked} onPress={() => setRunOpen(true)} />
+          ) : savedRun && (savedRun.distance !== null || savedRun.elapsedSeconds !== null) ? (
+            <View style={{ gap: 4 }}>
+              <Text accessibilityRole="header" style={ui.section}>
+                Run summary
+              </Text>
+              <Text style={ui.copy}>{runTotalsLabel(savedRun)}</Text>
+              <Text style={ui.copy}>
+                {savedRun.recorded
+                  ? 'Reopen session to edit the run.'
+                  : 'Reopen and finish the session to record this run.'}
+              </Text>
+            </View>
+          ) : null}
           {doc.results.map((r) => {
             const original = draft.journal?.snapshot.exercises.find((e) => e.id === r.id);
             return (
@@ -805,7 +901,7 @@ function JournalEditor({
           <Action
             label={doc.outcome === 'in_progress' ? 'Finish session' : 'Reopen session'}
             secondary
-            disabled={doc.outcome === 'in_progress' && !editable}
+            disabled={doc.outcome === 'in_progress' && (!editable || runUnfinished)}
             onPress={() =>
               requestOutcome(doc.outcome === 'in_progress' ? 'finished' : 'in_progress')
             }

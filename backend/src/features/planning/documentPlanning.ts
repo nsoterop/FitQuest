@@ -171,7 +171,7 @@ ${documentDisplayInstructions}`;
 }
 export function prepareDocument(provider: OnboardingProvider, input: PlanningInput) {
   const answers = intakeAnswers(input.summary);
-  if (!answers) throw new OnboardingError(409, 'summary_needs_correction');
+  if (!answers && !input.coachingPlan) throw new OnboardingError(409, 'summary_needs_correction');
   const p = input.profile;
   const fact = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const instructions = [
@@ -180,6 +180,11 @@ export function prepareDocument(provider: OnboardingProvider, input: PlanningInp
     documentDisplayInstructions,
     'Return envelope version 1 with result.kind plan and the complete document in result.plan. If the request is unrelated to FitQuest training and supported nutrition, return result.kind unavailable with reason out_of_scope. If a suitable plan cannot be provided, use reason unable. Do not invent sessions or hide an unrelated answer in exercise text to satisfy the schema. These outcomes contain no free-text explanation.',
     'Use exactly the supplied Monday–Sunday dates in order. Gender is self-reported, not confirmed physiological data. Do not invent missing facts.',
+    ...(input.coachingPlan
+      ? [
+          'Continue from the reviewed coaching plan and current reported constraints. Newer facts and explicit feedback take precedence over earlier assumptions.',
+        ]
+      : []),
     nutritionRequest,
     'Return daily estimated nutrition in the nutrition object: caloriesKcal in kcal, proteinGrams, carbohydrateGrams and fatGrams in grams; version 1. Use status available with values and at most a short rationale or assumptions. If suitable targets cannot be provided, use status unavailable, null nutrient values and a short reason. Do not force numeric advice.',
     loggingInstruction,
@@ -193,13 +198,17 @@ export function prepareDocument(provider: OnboardingProvider, input: PlanningInp
       : []),
   ].join('\n\n');
   const data = {
-    answers: {
-      goals: answers[0],
-      currentActivity: answers[1],
-      equipment: answers[2],
-      preferences: answers[3],
-      limitations: answers[4],
-    },
+    ...(answers
+      ? {
+          answers: {
+            goals: answers[0],
+            currentActivity: answers[1],
+            equipment: answers[2],
+            preferences: answers[3],
+            limitations: answers[4],
+          },
+        }
+      : { coachingPlan: input.coachingPlan, facts: input.summary }),
     dates: input.dates,
     profile: {
       age: fact(p.age),

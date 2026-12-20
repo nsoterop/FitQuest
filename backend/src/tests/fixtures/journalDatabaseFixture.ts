@@ -137,6 +137,69 @@ export async function verifyJournalDatabase(
     },
   );
   await t.test(
+    'run drafts and finished actuals survive mixed sessions, reopen and older clients',
+    async () => {
+      const f = await fresh();
+      const other = await fresh();
+      for (const source of [f.cmd.kind === 'begin' ? f.cmd.source : null, null]) {
+        assert.equal(f.cmd.kind, 'begin');
+        const receipt = await store.command(f.a, { ...f.cmd, source, operationId: randomUUID() });
+        let entry = await store.read(f.a, receipt.journalId);
+        const save = async (document: typeof entry.document) => {
+          const command = {
+            operationId: randomUUID(),
+            kind: 'save' as const,
+            journalId: entry.id,
+            expectedRevision: entry.revision,
+            document,
+          };
+          const receipt = await store.command(f.a, command);
+          assert.deepEqual(await store.command(f.a, command), receipt);
+          entry = await store.read(f.a, entry.id);
+        };
+        const results = entry.document.results.map((r) => ({
+          ...r,
+          notes: '',
+          groups: r.groups.map((g) => ({ ...g, confirmed: false })),
+        }));
+        const draft = {
+          distance: 10.25,
+          unit: 'km' as const,
+          elapsedSeconds: null,
+          recorded: false,
+        };
+        await save({ ...entry.document, version: 2, run: draft, results });
+        assert.deepEqual(entry.document.run, draft);
+        if (source)
+          assert.deepEqual(
+            (await store.sessionStates(f.a, f.plan.id, 1)).sessions.map(
+              ({ hasWork, finished }) => ({ hasWork, finished }),
+            ),
+            [{ hasWork: true, finished: false }],
+          );
+        const totals = { ...draft, elapsedSeconds: 3723 };
+        await save({ ...entry.document, run: totals });
+        assert.deepEqual(entry.document.run, totals);
+        const actual = { ...totals, recorded: true };
+        await save({ ...entry.document, outcome: 'finished', run: actual });
+        assert.deepEqual(entry.document.run, actual);
+        assert.deepEqual(entry.document.results, results);
+        await assert.rejects(store.read(other.a, entry.id), { code: 'journal_missing' });
+        const { run: _hidden, ...olderDocument } = entry.document;
+        await save({
+          ...olderDocument,
+          outcome: 'in_progress',
+          notes: 'Device without run support',
+        });
+        assert.deepEqual(entry.document.run, actual);
+        assert.equal(entry.document.outcome, 'in_progress');
+        await save({ ...entry.document, run: null });
+        assert.equal(entry.document.run, null);
+        assert.deepEqual(entry.document.results, results);
+      }
+    },
+  );
+  await t.test(
     'session action state uses actual input and latest exact occurrence, without exposing notes or values',
     async () => {
       const f = await fresh(),

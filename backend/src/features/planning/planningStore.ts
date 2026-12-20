@@ -99,6 +99,7 @@ export type GenerationRequest = {
   confirmOutline?: boolean;
 };
 export type PlanningWork = {
+  coachingConsentRevision?: number;
   scheduleRevision?: number;
   historyConsentRevision?: number;
   progressSnapshot?: ProgressSnapshot;
@@ -145,12 +146,19 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
   async function summary(c: PoolClient, a: Account) {
     const s = (
       await c.query(
-        'SELECT revision,document,time_zone,preferences FROM fitquest.training_summaries WHERE user_id=$1 FOR UPDATE',
+        "SELECT revision,document,time_zone,preferences,to_jsonb(s)->'coaching_source' AS coaching_source FROM fitquest.training_summaries s WHERE user_id=$1 FOR UPDATE",
         [a.userId],
       )
     ).rows[0];
     if (!s) throw new OnboardingError(409, 'summary_required');
     return s;
+  }
+  async function coachingPermission(c: PoolClient, a: Account) {
+    const { rows } = await c.query(
+      "SELECT (draft->>'consentRevision')::int AS revision FROM fitquest.coaching_drafts WHERE user_id=$1 AND draft->>'sharing'='true'",
+      [a.userId],
+    );
+    return rows[0]?.revision as number | undefined;
   }
   async function profile(c: PoolClient, a: Account) {
     const p = (
@@ -177,7 +185,8 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
     const s =
       (
         await c.query(
-          'SELECT revision,document,preferences,time_zone AS "timeZone",source_conversation AS "sourceConversation" FROM fitquest.training_summaries WHERE user_id=$1',
+          `SELECT revision,document,preferences,time_zone AS "timeZone",source_conversation AS "sourceConversation",
+          jsonb_typeof(to_jsonb(s)->'coaching_source')='object' AS coaching FROM fitquest.training_summaries s WHERE user_id=$1`,
           [a.userId],
         )
       ).rows[0] ?? null;
@@ -268,8 +277,10 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
           [a.userId],
         )
       ).rows[0] ?? null;
+    const { coaching, ...storedSummary } = s ?? {};
     return {
-      summary: s,
+      summary: s ? storedSummary : null,
+      ...(coaching === true ? { coaching: true } : {}),
       plans,
       onboarded,
       nextOffset,
@@ -327,6 +338,10 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
       throw new OnboardingError(409, 'planning_consent_required');
     if (plan.week_start && !hasHistoryConsent(p.history_consent))
       throw new OnboardingError(409, 'history_consent_required');
+    const coachingPlan: string | undefined = s.coaching_source?.plan;
+    const coachingConsentRevision = coachingPlan ? await coachingPermission(c, a) : undefined;
+    if (coachingPlan && coachingConsentRevision === undefined)
+      throw new OnboardingError(409, 'coaching_consent_required');
     const progressSnapshot: ProgressSnapshot | undefined = plan.week_start
       ? ((job?.feedback_hash === hash ? job.progress_snapshot : null) ??
         (review
@@ -360,6 +375,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
       },
       dates: plan.dates,
       ...(progressSnapshot ? progressSnapshot.input : {}),
+      ...(coachingPlan ? { coachingPlan } : {}),
       ...(review ? { documentReview: { plan: plan.document_plan!, feedback: r.feedback } } : {}),
     };
     const attempt = randomUUID();
@@ -407,6 +423,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
         historyConsentRevision: p.history_consent?.revision,
         progressSnapshot,
         consentRevision: p.planning_consent.revision,
+        coachingConsentRevision,
         attempt,
         planId: plan.id,
         target,
@@ -952,6 +969,8 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
         }
         const allowed =
           scheduledAllowed &&
+          (w.coachingConsentRevision === undefined ||
+            (await coachingPermission(c, a)) === w.coachingConsentRevision) &&
           hasPlanningConsent(p.planning_consent) &&
           p.planning_consent.revision === w.consentRevision &&
           (w.progressSnapshot
@@ -1060,7 +1079,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
             "UPDATE fitquest.training_generations SET feedback=NULL WHERE user_id=$1 AND plan_id=$2 AND status<>'pending'",
             [a.userId, r.planId],
           );
-          await enrollAutomatic(c, a);
+          if (!s.coaching_source) await enrollAutomatic(c, a);
           return view(c, a);
         }
         if (p.schema_version === completePlanVersion) {
@@ -1720,6 +1739,13 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
           value = undefined;
         }
         if (w.input.schemaVersion === documentPlanVersion) {
+          if (
+            w.coachingConsentRevision !== undefined &&
+            (await coachingPermission(c, a)) !== w.coachingConsentRevision
+          ) {
+            failure = 'coaching_consent_required';
+            value = undefined;
+          }
           const plan = (
             await c.query(
               'SELECT review_revision FROM fitquest.training_plans WHERE user_id=$1 AND id=$2 FOR UPDATE',

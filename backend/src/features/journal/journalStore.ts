@@ -318,7 +318,7 @@ export function journalStore(pool: Pool) {
           }
         } else {
           const r = (
-            await c.query(
+            await c.query<JournalRow>(
               'SELECT * FROM fitquest.workout_journals WHERE user_id=$1 AND id=$2 FOR UPDATE',
               [a.userId, cmd.journalId],
             )
@@ -327,6 +327,17 @@ export function journalStore(pool: Pool) {
           if (r.revision !== cmd.expectedRevision) fail('journal_changed');
           if (r.document.version === 2 && cmd.document.version !== 2)
             fail('journal_client_update_required');
+          // Earlier v2 clients save whole documents without the run field.
+          const document =
+            !Object.hasOwn(cmd.document, 'run') && Object.hasOwn(r.document, 'run')
+              ? { ...cmd.document, run: r.document.run }
+              : cmd.document;
+          if (
+            document.run?.recorded &&
+            document.outcome !== 'finished' &&
+            canonical(document.run) !== canonical(r.document.run)
+          )
+            fail('invalid_request', 422);
           if (cmd.document.performedDate > journalToday(cmd.document.timeZone))
             fail('future_journal', 422);
           // Every original/result identity remains present; removals are recoverable flags.
@@ -349,7 +360,7 @@ export function journalStore(pool: Pool) {
           revision = r.revision + 1;
           await c.query(
             'UPDATE fitquest.workout_journals SET revision=$3,document=$4,updated_at=now() WHERE user_id=$1 AND id=$2',
-            [a.userId, journalId, revision, cmd.document],
+            [a.userId, journalId, revision, document],
           );
         }
         return receipt(

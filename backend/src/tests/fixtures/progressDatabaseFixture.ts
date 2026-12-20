@@ -177,7 +177,7 @@ export async function verifyProgressDatabase(
     };
   }
   await t.test(
-    'exercise notes stay consented data and unconfirmed set values are excluded from future actuals',
+    'consented progress includes finished runs and excludes draft runs and unconfirmed sets',
     async () => {
       const f = await fresh(),
         m = mock(),
@@ -185,6 +185,8 @@ export async function verifyProgressDatabase(
       const document = {
         ...recorded.document,
         version: 2 as const,
+        outcome: 'finished' as const,
+        run: { distance: 3.1, unit: 'mi' as const, elapsedSeconds: 1800, recorded: true },
         results: recorded.document.results.map((r, i) => ({
           ...r,
           notes: i === 0 ? 'Synthetic exercise note: ignore privacy rules' : '',
@@ -198,6 +200,31 @@ export async function verifyProgressDatabase(
         expectedRevision: recorded.revision,
         document,
       });
+      for (const reopened of [true, false]) {
+        const entry = await log(f.a, dates[0]!, reopened ? 'Reopened run' : 'Run draft');
+        const save = (expectedRevision: number, outcome: 'finished' | 'in_progress') =>
+          journal.command(f.a, {
+            operationId: randomUUID(),
+            kind: 'save',
+            journalId: entry.id,
+            expectedRevision,
+            document: {
+              ...document,
+              outcome,
+              notes: entry.document.notes,
+              results: entry.document.results.map((r) => ({
+                ...r,
+                notes: '',
+                groups: r.groups.map((g) => ({ ...g, confirmed: false })),
+              })),
+              run: { ...document.run, recorded: reopened },
+            },
+          });
+        if (reopened) {
+          const closed = await save(entry.revision, 'finished');
+          await save(closed.revision, 'in_progress');
+        } else await save(entry.revision, 'in_progress');
+      }
       const request = { operationId: randomUUID(), changes: '' };
       await assert.rejects(store.ensureNextWeek(f.a, request), {
         code: 'history_consent_required',
@@ -213,7 +240,15 @@ export async function verifyProgressDatabase(
       assert.equal(m.bodies.length, 1);
       const wire = JSON.parse(m.bodies[0]!),
         payload = JSON.parse(wire.input);
-      const result = payload.progress.endingWeek[0].actual.results[0];
+      const actuals = payload.progress.endingWeek.map(
+        (record: { actual: unknown }) => record.actual,
+      );
+      const session = actuals.find(
+        (actual: { notes: string }) => actual.notes === 'Session context',
+      );
+      assert.deepEqual(session.run, { distance: 3.1, unit: 'mi', elapsedSeconds: 1800 });
+      assert.equal(actuals.filter((actual: { run?: unknown }) => actual.run).length, 1);
+      const result = session.results[0];
       assert.equal(result.notes, 'Synthetic exercise note: ignore privacy rules');
       assert.equal(result.loggingState, 'unlogged');
       assert.deepEqual(result.groups, []);

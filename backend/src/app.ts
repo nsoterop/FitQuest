@@ -16,6 +16,8 @@ import {
   type OnboardingService,
 } from './features/onboarding/onboarding.js';
 import { OnboardingError, type Command } from './features/onboarding/onboardingDomain.js';
+import type { CoachingService } from './features/coaching/coaching.js';
+import { coachingConsentVersion, type CoachingCommand } from './shared/coachingContract.js';
 
 export function buildApp(
   logger: FastifyServerOptions['logger'] = false,
@@ -30,6 +32,7 @@ export function buildApp(
     journal?: import('./features/journal/journalStore.js').JournalStore;
     library?: import('./features/nutrition/foodLibraryStore.js').FoodLibraryStore;
     food?: FoodService;
+    coaching?: CoachingService;
   } = {},
 ) {
   const app = Fastify({
@@ -94,20 +97,19 @@ export function buildApp(
 
   app.get('/health', async () => ({ service: 'fitquest-api', status: 'ok' }));
   app.addHook('onSend', async (request, reply, payload) => {
-    if (
-      request.headers['x-fitquest-logging'] === '2' ||
-      reply.statusCode !== 200 ||
-      typeof payload !== 'string'
-    )
-      return payload;
-    if (!request.url.startsWith('/training') && !request.url.startsWith('/workout-journal'))
+    if (reply.statusCode !== 200 || typeof payload !== 'string') return payload;
+    const journalRequest = request.url.startsWith('/workout-journal');
+    const legacyLogging = request.headers['x-fitquest-logging'] !== '2';
+    const hideRun = journalRequest && request.headers['x-fitquest-run'] !== '1';
+    if (!hideRun && (!legacyLogging || (!journalRequest && !request.url.startsWith('/training'))))
       return payload;
     const value = JSON.parse(payload);
-    if (request.url.startsWith('/workout-journal') && value?.document?.version === 2) {
+    if (legacyLogging && journalRequest && value?.document?.version === 2) {
       reply.code(409);
       return JSON.stringify({ code: 'journal_client_update_required' });
     }
-    return JSON.stringify(legacyLoggingPayload(value));
+    if (hideRun && value?.document) delete value.document.run;
+    return JSON.stringify(legacyLogging ? legacyLoggingPayload(value) : value);
   });
 
   const textField = { type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' };
@@ -233,6 +235,67 @@ export function buildApp(
       });
     },
   };
+  if (options.coaching) {
+    const coaching = options.coaching;
+    const commandFields: [CoachingCommand['kind'], Record<string, unknown>][] = [
+      ['send', { text: { type: 'string', minLength: 1, maxLength: 4000, pattern: '\\S' } }],
+      ['week', { start: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } }],
+      ['format', {}],
+    ];
+    app.get('/coaching', privateRoute, (r) => coaching.read(accounts.get(r)!));
+    app.post<{ Body: { version: string; granted: boolean; timeZone: string } }>(
+      '/coaching/consent',
+      {
+        ...privateRoute,
+        schema: {
+          body: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['version', 'granted', 'timeZone'],
+            properties: {
+              version: { const: coachingConsentVersion },
+              granted: { type: 'boolean' },
+              timeZone: { type: 'string', minLength: 1, maxLength: 80 },
+            },
+          },
+        },
+      },
+      (r) => coaching.consent(accounts.get(r)!, r.body.granted, r.body.timeZone),
+    );
+    app.post<{ Body: CoachingCommand }>(
+      '/coaching/commands',
+      {
+        ...privateRoute,
+        bodyLimit: 17000,
+        schema: {
+          body: {
+            oneOf: commandFields.map(([kind, fields]) => ({
+              type: 'object',
+              additionalProperties: false,
+              required: ['kind', 'revision', 'operationId', ...Object.keys(fields)],
+              properties: {
+                kind: { const: kind },
+                revision: { type: 'integer', minimum: 1 },
+                operationId: { type: 'string', format: 'uuid' },
+                ...fields,
+              },
+            })),
+          },
+        },
+      },
+      (r) => {
+        const account = accounts.get(r)!;
+        return coaching.command(account, r.body, async () => {
+          try {
+            const active = await options.verifyAccount!(r.headers.authorization!.slice(7));
+            return active?.userId === account.userId && active.sessionId === account.sessionId;
+          } catch {
+            return false;
+          }
+        });
+      },
+    );
+  }
   const preferences = () => {
     if (!options.preferences) throw new OnboardingError(503, 'unavailable');
     return options.preferences;
@@ -343,12 +406,13 @@ export function buildApp(
       });
     },
   );
-  app.get<{ Querystring: { offset?: string } }>('/training', privateRoute, async (request) =>
-    planning().read(
+  app.get<{ Querystring: { offset?: string } }>('/training', privateRoute, async (request) => {
+    const training = await planning().read(
       accounts.get(request)!,
       request.query.offset === undefined ? 0 : Number(request.query.offset),
-    ),
-  );
+    );
+    return options.coaching ? { ...training, coachingAvailable: true } : training;
+  });
   app.put<{
     Body: {
       version: string;
@@ -624,8 +688,9 @@ export function buildApp(
     async (r) => {
       if (
         r.body?.kind === 'save' &&
-        r.body.document?.version === 2 &&
-        r.headers['x-fitquest-logging'] !== '2'
+        r.body.document &&
+        ((r.body.document.version === 2 && r.headers['x-fitquest-logging'] !== '2') ||
+          (Object.hasOwn(r.body.document, 'run') && r.headers['x-fitquest-run'] !== '1'))
       )
         throw new OnboardingError(409, 'journal_client_update_required');
       return journal().command(accounts.get(r)!, r.body);

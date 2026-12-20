@@ -5,6 +5,7 @@ import {
   type JournalSource,
 } from '../../../../backend/src/shared/journalContract';
 import type { JournalDraft } from './journalDraft';
+import { confirmRun, isRunField, projectRun, runFields } from './runEdits';
 
 // JSONB may reorder keys. Identity is values, never serialization order or session title.
 export const journalSourceKey = (s: JournalSource | null | undefined) =>
@@ -15,6 +16,17 @@ export function journalProjection(d: JournalDraft) {
   if (!d.document) return { document: null, incomplete, activeIncomplete, retained: {} };
   const doc = structuredClone(d.document);
   const recognized = new Set<string>();
+  for (const key of runFields) recognized.add(key);
+  if (doc.run) {
+    const projected = projectRun(doc.run, d.fields);
+    doc.run = projected.run;
+    if (projected.invalid.length) {
+      // Keep all typed duration parts together when any part needs correction.
+      for (const key of runFields) {
+        incomplete[key] = activeIncomplete[key] = projected.inputs[key];
+      }
+    }
+  }
   for (const r of doc.results) {
     for (const g of r.groups) {
       for (const f of ['weight', 'sets', 'reps'] as const) {
@@ -57,9 +69,19 @@ export function journalProjection(d: JournalDraft) {
       incomplete[key] = raw;
       activeIncomplete[key] = raw;
     }
+  if (
+    d.finishRequested &&
+    !Object.keys(activeIncomplete).length &&
+    (!doc.run || !projectRun(doc.run, {}).unfinished)
+  )
+    confirmRun(doc);
   const retained = {
     ...incomplete,
-    ...Object.fromEntries(Object.entries(d.fields).filter(([, raw]) => !raw.trim())),
+    ...Object.fromEntries(
+      Object.entries(d.fields).filter(([key, raw]) =>
+        isRunField(key) ? doc.run && doc.outcome === 'in_progress' : !raw.trim(),
+      ),
+    ),
   };
   return {
     document: validJournalDocument(doc) ? doc : null,

@@ -263,6 +263,7 @@ export function savedDetail(detail: Detail) {
   };
 }
 export type PlanningInput = {
+  coachingPlan?: string;
   progress?: unknown;
   schemaVersion?:
     | 'complete-week-v1'

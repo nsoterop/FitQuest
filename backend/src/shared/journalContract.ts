@@ -26,6 +26,13 @@ export type JournalResult = {
   removed: boolean;
   notes?: string;
 };
+export type RunDistanceUnit = 'mi' | 'km';
+export type RunSummary = {
+  distance: number | null;
+  unit: RunDistanceUnit;
+  elapsedSeconds: number | null;
+  recorded: boolean;
+};
 export type JournalDocument = {
   version: 1 | 2;
   title: string;
@@ -34,6 +41,7 @@ export type JournalDocument = {
   outcome: 'in_progress' | 'completed' | 'partial' | 'skipped' | 'finished';
   results: JournalResult[];
   notes: string;
+  run?: RunSummary | null;
 };
 export type JournalSnapshot = {
   source: JournalSource | null;
@@ -160,6 +168,25 @@ const integer = (v: unknown) =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 1000000;
 const numeric = (v: unknown) =>
   v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000000);
+export const validRunDistance = (v: unknown): v is number =>
+  typeof v === 'number' && v >= 0.000001 && v <= 1000000;
+export const validRunElapsed = (v: unknown): v is number => integer(v) && Number(v) > 0;
+export function averageRunPace(run: RunSummary): number | null {
+  return validRunDistance(run.distance) && validRunElapsed(run.elapsedSeconds)
+    ? Math.round(run.elapsedSeconds / run.distance)
+    : null;
+}
+function validRunSummary(v: unknown): v is RunSummary {
+  const run = v as RunSummary;
+  return (
+    journalKeys(run, ['distance', 'unit', 'elapsedSeconds', 'recorded']) &&
+    (run.unit === 'mi' || run.unit === 'km') &&
+    (run.distance === null || validRunDistance(run.distance)) &&
+    (run.elapsedSeconds === null || validRunElapsed(run.elapsedSeconds)) &&
+    typeof run.recorded === 'boolean' &&
+    (!run.recorded || averageRunPace(run) !== null)
+  );
+}
 export function journalZone(v: unknown): v is string {
   try {
     return (
@@ -185,6 +212,7 @@ export function validJournalSource(v: unknown): v is JournalSource {
 }
 export function validJournalDocument(v: unknown): v is JournalDocument {
   const d = v as JournalDocument;
+  const hasRun = !!d && Object.hasOwn(d, 'run');
   if (
     !journalKeys(d, [
       'version',
@@ -194,8 +222,10 @@ export function validJournalDocument(v: unknown): v is JournalDocument {
       'outcome',
       'results',
       'notes',
+      ...(hasRun ? ['run'] : []),
     ]) ||
     ![1, 2].includes(d.version) ||
+    (hasRun && (d.version !== 2 || (d.run !== null && !validRunSummary(d.run)))) ||
     !text(d.title, 160) ||
     !foodDate(d.performedDate) ||
     !journalZone(d.timeZone) ||
@@ -312,6 +342,7 @@ export function validJournal(v: unknown): v is Journal {
 export const journalToday = foodToday;
 export const journalHasWork = (d: JournalDocument) =>
   !!d.notes.trim() ||
+  (!!d.run && (d.run.distance !== null || d.run.elapsedSeconds !== null)) ||
   d.results.some(
     (r) =>
       !r.removed &&

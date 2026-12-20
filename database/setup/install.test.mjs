@@ -114,10 +114,22 @@ test(
       assert.deepEqual(
         (
           await fresh.query(
-            'SELECT app_enabled,spent_micro::text,reserved_micro::text FROM fitquest.ai_budget',
+            `SELECT app_enabled,cap_micro::text,evaluation_cap_micro::text,
+               spent_micro::text,reserved_micro::text,
+               evaluation_spent_micro::text,evaluation_reserved_micro::text FROM fitquest.ai_budget`,
           )
         ).rows,
-        [{ app_enabled: false, spent_micro: '0', reserved_micro: '0' }],
+        [
+          {
+            app_enabled: false,
+            cap_micro: '7000000',
+            evaluation_cap_micro: '500000',
+            spent_micro: '0',
+            reserved_micro: '0',
+            evaluation_spent_micro: '0',
+            evaluation_reserved_micro: '0',
+          },
+        ],
       );
       await assert.rejects(installFresh(fresh), /no existing FitQuest schema/);
       assert.equal((await fresh.query('SELECT FROM auth.users')).rowCount, 1);

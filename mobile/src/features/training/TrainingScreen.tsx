@@ -63,6 +63,7 @@ type TrainingProps = {
   onClose: () => void;
   onSessionEnded?: () => void;
   onClarify?: (request: RecoveryRequest) => void;
+  onCoaching?: () => void;
   generateOnOpen?: boolean;
   refreshVersion?: number;
 };
@@ -78,6 +79,7 @@ function AccountTrainingScreen({
   onClose,
   onSessionEnded,
   onClarify,
+  onCoaching,
   generateOnOpen = false,
   refreshVersion = 0,
 }: TrainingProps) {
@@ -528,6 +530,9 @@ function AccountTrainingScreen({
         <Text accessibilityLiveRegion="polite" style={styles.copy}>
           Loading or generating…
         </Text>
+      )}
+      {state?.coaching && onCoaching && (
+        <Action label="Open coaching conversation" onPress={onCoaching} secondary compact />
       )}
 
       {state && !state.summary && (

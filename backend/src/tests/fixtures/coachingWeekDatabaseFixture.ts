@@ -1,0 +1,395 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import type { TestContext } from 'node:test';
+import type { Pool } from 'pg';
+import { buildApp } from '../../app.js';
+import type { OnboardingProvider, ProviderResult } from '../../ai/onboardingProvider.js';
+import type { ProfileStore } from '../../features/account/profileStore.js';
+import { coachingService } from '../../features/coaching/coaching.js';
+import { prepareDocument } from '../../features/planning/documentPlanning.js';
+import { planningService } from '../../features/planning/planning.js';
+import { planningStore } from '../../features/planning/planningStore.js';
+import { coachingConsentVersion, type CoachingView } from '../../shared/coachingContract.js';
+import { journalStore } from '../../features/journal/journalStore.js';
+import type { TrainingSummary } from '../../features/planning/trainingSummary.js';
+
+export async function verifyCoachingWeekDatabase(
+  t: TestContext,
+  owner: Pool,
+  pool: Pool,
+  profiles: ProfileStore,
+) {
+  await t.test(
+    'opt-in coaching preserves plain replies, separately formats the saved week and accepts without spending',
+    async () => {
+      const account = { userId: randomUUID(), sessionId: randomUUID() };
+      const other = { userId: randomUUID(), sessionId: randomUUID() };
+      const athlete = {
+        firstName: 'Fixture',
+        lastName: 'Runner',
+        age: 36,
+        gender: 'Male',
+        height: { value: 70, unit: 'in' as const },
+        weight: { value: 165, unit: 'lb' as const },
+      };
+      const planning = planningService(planningStore(pool));
+      const options = {
+        store: profiles,
+        planning,
+        verifyAccount: async (token: string) =>
+          token === 'coach' ? account : token === 'other' ? other : null,
+      };
+      for (const person of [account, other]) {
+        await owner.query('INSERT INTO auth.users(id) VALUES($1)', [person.userId]);
+        await owner.query('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)', [
+          person.sessionId,
+          person.userId,
+        ]);
+        await profiles.save(person, athlete);
+      }
+      const disabled = buildApp(false, options);
+      try {
+        assert.equal((await disabled.inject('/coaching')).statusCode, 404);
+        const response = await disabled.inject({
+          url: '/training',
+          headers: { authorization: 'Bearer coach' },
+        });
+        assert.equal(response.statusCode, 200);
+        assert.equal(response.json().coachingAvailable, undefined);
+      } finally {
+        await disabled.close();
+      }
+      await owner.query('BEGIN');
+      try {
+        await owner.query(
+          await readFile(
+            new URL(
+              '../../../../database/migrations/20261220180000_coaching_drafts.sql',
+              import.meta.url,
+            ),
+            'utf8',
+          ),
+        );
+        // Dedicated fixture database only, still on the existing lifetime-policy migration.
+        await owner.query(
+          'UPDATE fitquest.ai_budget SET app_enabled=true, spent_micro=0, reserved_micro=0',
+        );
+        await owner.query('UPDATE fitquest.security_policy SET enabled=false');
+        await owner.query('COMMIT');
+      } catch (error) {
+        await owner.query('ROLLBACK');
+        throw error;
+      }
+      const proposal = 'Alternate strength days with short runs and recovery.';
+      const correction = 'Keep strength sessions short and put the easy run first.';
+      const revisedProposal = 'Keep lower-body strength short and run before the Monday lift.';
+      const weekText = [
+        '### Monday — AM easy run',
+        'Easy run: 20 minutes at conversational effort.',
+        '### Monday — PM lower',
+        '| Exercise | Dose | Rest |',
+        '| --- | --- | --- |',
+        '| Step-up | 3 × 8–10 | 90 seconds |',
+        '### Tuesday — Recovery',
+        'Optional walk: 15 minutes easy.',
+        '### Wednesday — Rest',
+        '### Thursday — Rest',
+        '### Friday — Rest',
+        '### Saturday — Rest',
+        '### Sunday — Rest',
+      ].join('\n');
+      const facts: TrainingSummary = [
+        { category: 'goals', text: 'Build trail endurance.', origin: 'model_inference' },
+        { category: 'availability', text: 'Two sessions can be split.', origin: 'model_inference' },
+        ...(['equipment', 'experience', 'limitations'] as const).map((category) => ({
+          category,
+          text: 'Unknown',
+          origin: 'unknown' as const,
+        })),
+      ];
+      const calls: Record<string, unknown>[] = [];
+      const usage = { input: 5, output: 8, cached: 0, cacheWrite: 0 };
+      let finishReply: (result: ProviderResult) => void = () => {};
+      let startReply: () => void = () => {};
+      const started = new Promise<void>((resolve) => {
+        startReply = resolve;
+      });
+      const openReply = new Promise<ProviderResult>((resolve) => {
+        finishReply = resolve;
+      });
+      let formatFails = true;
+      let dates: string[] = [];
+      const provider: OnboardingProvider = {
+        model: 'synthetic-coach',
+        mode: 'test',
+        capMicro: 7000000,
+        prepare: () => {
+          throw Error('Do not use fixed-intake prompts');
+        },
+        cost: () => 100,
+        call: async (body) => {
+          const wire = JSON.parse(body);
+          calls.push(wire);
+          assert.equal(wire.store, false);
+          assert.equal(wire.model, 'synthetic-coach');
+          assert.equal(wire.tools, undefined);
+          if (calls.length === 1) {
+            assert.deepEqual(wire.input, [
+              { role: 'user', content: 'Help me train for local trails.' },
+            ]);
+            assert.equal(wire.instructions, undefined);
+            assert.equal(wire.text, undefined);
+            startReply();
+            return openReply;
+          }
+          if (calls.length === 2) {
+            assert.deepEqual(wire.input, [
+              { role: 'user', content: 'Help me train for local trails.' },
+              { role: 'assistant', content: proposal },
+              { role: 'user', content: correction },
+            ]);
+            assert.equal(wire.text, undefined);
+            return { rawText: revisedProposal, usage };
+          }
+          if (calls.length === 3) {
+            assert.deepEqual(wire.input.slice(0, 4), [
+              { role: 'user', content: 'Help me train for local trails.' },
+              { role: 'assistant', content: proposal },
+              { role: 'user', content: correction },
+              { role: 'assistant', content: revisedProposal },
+            ]);
+            assert.match(wire.input[4].content, new RegExp(dates[0]!));
+            assert.match(wire.input[4].content, new RegExp(dates[6]!));
+            assert.equal(wire.text, undefined);
+            return { rawText: weekText, usage };
+          }
+          assert.equal(wire.text.format.name, 'coaching_week_v1');
+          assert.equal(JSON.parse(wire.input).text, weekText);
+          assert.equal(typeof wire.instructions, 'string');
+          if (formatFails) return { failure: 'incomplete', usage };
+          const session = (
+            title: string,
+            exercise: string,
+            prescription: string,
+            optional = false,
+          ) => ({
+            title,
+            goal: 'Practice comfortably',
+            timing: title.startsWith('AM') ? 'Morning' : null,
+            durationMinutes: { min: 15, max: 30 },
+            optional,
+            exercises: [
+              {
+                exercise,
+                prescription,
+                loggingMode: exercise === 'Step-up' ? 'reps' : 'completion',
+              },
+            ],
+          });
+          return {
+            usage,
+            proposal: {
+              facts,
+              week: {
+                days: dates.map((date, index) => ({
+                  date,
+                  sessions:
+                    index === 0
+                      ? [
+                          session('AM easy run', 'Easy run', '20 minutes at conversational effort'),
+                          session('PM lower', 'Step-up', '3 × 8–10, rest 90 seconds'),
+                        ]
+                      : index === 1
+                        ? [session('Recovery', 'Walk', '15 minutes easy', true)]
+                        : [],
+                })),
+              },
+            },
+          };
+        },
+      };
+      const app = buildApp(false, {
+        ...options,
+        journal: journalStore(pool),
+        coaching: coachingService(pool, provider, () => new Date('2026-12-20T14:00:00Z')),
+      });
+      try {
+        const headers = { authorization: 'Bearer coach' };
+        const response = await app.inject({ url: '/training', headers });
+        assert.equal(response.statusCode, 200);
+        assert.equal(response.json().coachingAvailable, true);
+        const get = (token = 'coach') =>
+          app.inject({ url: '/coaching', headers: { authorization: 'Bearer ' + token } });
+        const post = (path: string, payload: object) =>
+          app.inject({ method: 'POST', url: '/coaching/' + path, headers, payload });
+        const consent = { version: coachingConsentVersion, granted: true, timeZone: 'UTC' };
+        const legacyDraft = randomUUID();
+        await owner.query(
+          "INSERT INTO fitquest.onboarding_conversations(user_id,id,disclosure_version) VALUES($1,$2,'fixed-intake-v1')",
+          [other.userId, legacyDraft],
+        );
+        const existing = await app.inject({
+          method: 'POST',
+          url: '/coaching/consent',
+          headers: { authorization: 'Bearer other' },
+          payload: consent,
+        });
+        assert.equal(existing.statusCode, 409);
+        assert.equal(existing.json().code, 'coaching_existing_draft');
+        assert.equal(
+          (
+            await owner.query('SELECT id FROM fitquest.onboarding_conversations WHERE user_id=$1', [
+              other.userId,
+            ])
+          ).rows[0]?.id,
+          legacyDraft,
+        );
+        const send = {
+          kind: 'send',
+          operationId: randomUUID(),
+          revision: 1,
+          text: 'Help me train for local trails.',
+        };
+        assert.equal((await post('commands', send)).statusCode, 409);
+        assert.equal(calls.length, 0);
+        assert.equal((await post('consent', consent)).statusCode, 200);
+        const sent = post('commands', send);
+        try {
+          const wait = await Promise.race([
+            started.then(() => 'started'),
+            sent.then((r) => r.statusCode),
+          ]);
+          assert.equal(wait, 'started');
+          const pending: CoachingView = (await get()).json().draft;
+          assert.equal(pending.receipts[0]?.status, 'pending');
+          assert.equal((await get('other')).json().draft, null);
+          assert.equal((await post('commands', send)).json().draft.receipts[0].status, 'pending');
+          assert.equal(calls.length, 1);
+        } finally {
+          finishReply({ rawText: proposal, usage });
+        }
+        const coach: CoachingView = (await sent).json().draft;
+        assert.equal(coach.proposedPlan, proposal);
+        const revised: CoachingView = (
+          await post('commands', {
+            kind: 'send',
+            operationId: randomUUID(),
+            revision: coach.revision,
+            text: correction,
+          })
+        ).json().draft;
+        assert.equal(revised.proposedPlan, revisedProposal);
+        const start = revised.starts.at(-1)!;
+        dates = Array.from({ length: 7 }, (_, i) =>
+          new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10),
+        );
+        const plain: CoachingView = (
+          await post('commands', {
+            kind: 'week',
+            operationId: randomUUID(),
+            revision: revised.revision,
+            start,
+          })
+        ).json().draft;
+        assert.equal(plain.week?.text, weekText);
+        assert.deepEqual(plain.week?.dates, dates);
+        assert.equal(calls.length, 3);
+        const format = { kind: 'format', operationId: randomUUID(), revision: plain.revision };
+        const failed: CoachingView = (await post('commands', format)).json().draft;
+        assert.equal(failed.receipts.at(-1)?.error, 'incomplete');
+        assert.equal(failed.week?.text, weekText);
+        assert.equal(
+          (await post('commands', format)).json().draft.receipts.at(-1).error,
+          'incomplete',
+        );
+        assert.equal(calls.length, 4);
+        formatFails = false;
+        const saved: CoachingView = (
+          await post('commands', {
+            ...format,
+            revision: failed.revision,
+            operationId: randomUUID(),
+          })
+        ).json().draft;
+        assert.ok(saved.savedPlanId, saved.receipts.at(-1)?.error);
+        const getTraining = () =>
+          app.inject({ url: '/training', headers: { ...headers, 'x-fitquest-logging': '2' } });
+        const training = (await getTraining()).json();
+        assert.equal(training.plans[0].reviewState, 'draft');
+        assert.equal(training.plans[0].documentPlan, null);
+        assert.equal(training.plans[0].documentOverview.days.length, 7);
+        assert.equal(training.plans[0].documentOverview.days[0].sessions.length, 2);
+        const accepted = await app.inject({
+          method: 'POST',
+          url: '/training/accept',
+          headers,
+          payload: { planId: saved.savedPlanId, planRevision: 1, summaryRevision: 1 },
+        });
+        assert.equal(accepted.statusCode, 200);
+        const tracked = (await getTraining()).json().plans[0];
+        assert.equal(tracked.reviewState, 'accepted');
+        assert.equal(
+          tracked.documentPlan.days[0].sessions[1].exercises[0].prescription,
+          '3 × 8–10, rest 90 seconds',
+        );
+        assert.equal(tracked.documentPlan.days[1].sessions[0].optional, true);
+        assert.equal(tracked.documentPlan.days[2].sessions.length, 0);
+        const journalHeaders = { ...headers, 'x-fitquest-logging': '2' };
+        const opened = await app.inject({
+          method: 'POST',
+          url: '/workout-journal/commands',
+          headers: journalHeaders,
+          payload: {
+            operationId: randomUUID(),
+            kind: 'begin',
+            source: { planId: saved.savedPlanId, revision: 1, date: dates[0], sessionIndex: 1 },
+            repeat: false,
+            title: 'Fixture',
+            performedDate: new Date().toISOString().slice(0, 10),
+            timeZone: 'UTC',
+          },
+        });
+        assert.equal(opened.statusCode, 200);
+        const entry = await app.inject({
+          url: '/workout-journal/' + opened.json().journalId,
+          headers: journalHeaders,
+        });
+        assert.equal(entry.statusCode, 200);
+        assert.equal(entry.json().snapshot.source.sessionIndex, 1);
+        assert.match(JSON.stringify(entry.json().snapshot), /Step-up/);
+        const source = (
+          await owner.query(
+            'SELECT coaching_source FROM fitquest.training_summaries WHERE user_id=$1',
+            [account.userId],
+          )
+        ).rows[0].coaching_source;
+        const continuation = JSON.parse(
+          prepareDocument(provider, {
+            kind: 'week',
+            dates,
+            summary: facts,
+            coachingPlan: source.plan,
+            profile: { age: 36, heightInches: 70, weightLb: 165 },
+          }).body,
+        );
+        assert.equal(JSON.parse(continuation.input).coachingPlan, revisedProposal);
+        assert.equal(JSON.parse(continuation.input).answers, undefined);
+        assert.equal(
+          (await post('consent', { ...consent, granted: false })).json().draft.sharing,
+          false,
+        );
+        assert.equal(calls.length, 5);
+        const totals = (
+          await owner.query(
+            "SELECT sum(actual_micro) AS cost, count(*) AS count FROM fitquest.onboarding_attempts WHERE user_id=$1 AND state='settled'",
+            [account.userId],
+          )
+        ).rows[0];
+        assert.deepEqual(totals, { cost: '500', count: '5' });
+      } finally {
+        await app.close();
+      }
+    },
+  );
+}

@@ -14,6 +14,7 @@ import { supabaseVerifier } from './features/account/auth.js';
 import { postgresOnboardingStore } from './features/onboarding/onboardingStore.js';
 import { onboardingService } from './features/onboarding/onboarding.js';
 import { configuredProvider } from './ai/onboardingProvider.js';
+import { coachingService } from './features/coaching/coaching.js';
 
 const { DATABASE_URL, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } = process.env;
 if (!DATABASE_URL || !SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
@@ -43,6 +44,11 @@ try {
 }
 const pool = createPool(DATABASE_URL);
 const provider = configuredProvider(process.env);
+const localCoaching =
+  process.env.FITQUEST_LOCAL_COACHING === '1' &&
+  process.env.NODE_ENV !== 'production' &&
+  ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(DATABASE_URL).hostname);
+const coachingEnabled = localCoaching || process.env.NODE_ENV === 'production';
 const app = buildApp(
   { redact: ['req.headers.authorization', 'req.headers.cookie', 'err'] },
   {
@@ -56,6 +62,7 @@ const app = buildApp(
     food: foodService(foodStore(pool), provider),
     planning: planningService(planningStore(pool), provider),
     onboarding: onboardingService(postgresOnboardingStore(pool), provider),
+    ...(coachingEnabled ? { coaching: coachingService(pool, provider) } : {}),
   },
 );
 let scheduler: ReturnType<typeof weeklyScheduler> | undefined;

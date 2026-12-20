@@ -25,9 +25,15 @@ function inline(source: string): React.ReactNode[] {
       );
     });
 }
-export function WorkoutMarkdown({ source }: { source: string }) {
+export function WorkoutMarkdown({
+  source,
+  coaching = false,
+}: {
+  source: string;
+  coaching?: boolean;
+}) {
   const { unit } = useWeightUnits();
-  source = weightText(source, unit);
+  if (!coaching) source = weightText(source, unit);
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   let fenced = false;
   return (
@@ -38,6 +44,19 @@ export function WorkoutMarkdown({ source }: { source: string }) {
           return null;
         }
         if (!line.trim()) return null;
+        if (coaching && !fenced && /^\s*\|.*\|\s*$/.test(line)) {
+          const cells = line
+            .trim()
+            .slice(1, -1)
+            .split('|')
+            .map((cell) => cell.trim());
+          if (cells.every((cell) => /^:?-{2,}:?$/.test(cell))) return null;
+          return (
+            <Text key={i} style={styles.copy}>
+              {inline(cells.join(' · '))}
+            </Text>
+          );
+        }
         const heading = !fenced && /^(#{1,6})\s+(.+)$/.exec(line),
           bullet = !fenced && /^\s*[-+*]\s+(.+)$/.exec(line),
           ordered = !fenced && /^\s*(\d+)[.)]\s+(.+)$/.exec(line);

@@ -1,0 +1,402 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import { reserveAI } from '../../ai/allowance.js';
+import type { OnboardingProvider, ProviderResult } from '../../ai/onboardingProvider.js';
+import type {
+  CoachingCommand,
+  CoachingReceipt,
+  CoachingView,
+} from '../../shared/coachingContract.js';
+import { documentPlanVersion } from '../../shared/documentPlanContract.js';
+import type { Account } from '../account/auth.js';
+import { OnboardingError } from '../onboarding/onboardingError.js';
+import { catalog } from '../planning/activityCatalog.js';
+import { checkTimeZone, planDates } from '../planning/trainingSummary.js';
+import { formattedCoachingWeek, prepareCoaching } from './coachingProvider.js';
+
+type Operation = CoachingReceipt & { attempt: string; hash: string; until: number };
+type Draft = Pick<CoachingView, 'revision' | 'sharing' | 'messages' | 'week' | 'savedPlanId'> & {
+  id: string;
+  zone: string;
+  consentRevision: number;
+  operations: Operation[];
+};
+const timeoutMs = 120_000;
+const tokenLimits = { send: 2000, week: 3500, format: 8000 } as const;
+const dayMs = 86_400_000;
+
+export function coachingService(
+  pool: Pool,
+  provider?: OnboardingProvider,
+  clock = () => new Date(),
+) {
+  async function tx<T>(
+    account: Account,
+    run: (client: PoolClient) => Promise<T>,
+    options: {
+      readOnly?: boolean;
+      settlement?: boolean;
+    } = {},
+  ) {
+    const client = await pool.connect();
+    try {
+      await client.query(options.readOnly ? 'BEGIN READ ONLY' : 'BEGIN');
+      await client.query("SELECT set_config('fitquest.user_id',$1,true)", [account.userId]);
+      if (
+        !options.settlement &&
+        !(
+          await client.query('SELECT fitquest.session_active($1,$2) AS active', [
+            account.sessionId,
+            account.userId,
+          ])
+        ).rows[0]?.active
+      )
+        throw new OnboardingError(401, 'session_ended');
+      if (!options.readOnly)
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+          account.userId,
+        ]);
+      const value = await run(client);
+      await client.query('COMMIT');
+      return value;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async function current(client: PoolClient, account: Account): Promise<Draft | undefined> {
+    return (
+      await client.query('SELECT draft FROM fitquest.coaching_drafts WHERE user_id=$1', [
+        account.userId,
+      ])
+    ).rows[0]?.draft;
+  }
+
+  async function save(client: PoolClient, account: Account, draft: Draft) {
+    await client.query(
+      `INSERT INTO fitquest.coaching_drafts(user_id,draft) VALUES($1,$2)
+      ON CONFLICT(user_id) DO UPDATE SET draft=EXCLUDED.draft`,
+      [account.userId, JSON.stringify(draft)],
+    );
+  }
+
+  async function fresh(client: PoolClient, account: Account) {
+    const { rows } = await client.query(
+      `SELECT
+      NOT EXISTS(SELECT 1 FROM fitquest.training_summaries WHERE user_id=$1)
+      AND NOT EXISTS(SELECT 1 FROM fitquest.training_plans WHERE user_id=$1) AS fresh,
+      EXISTS(SELECT 1 FROM fitquest.onboarding_conversations WHERE user_id=$1) AS legacy_draft,
+      (SELECT fitquest.profile_age(age,birthday) FROM fitquest.profiles WHERE user_id=$1) AS age`,
+      [account.userId],
+    );
+    if (!rows[0]?.fresh) throw new OnboardingError(409, 'coaching_existing_plan');
+    if (rows[0].legacy_draft) throw new OnboardingError(409, 'coaching_existing_draft');
+    if (rows[0].age == null || rows[0].age < 18) throw new OnboardingError(403, 'adults_only');
+  }
+
+  const overdue = (operation: Operation) =>
+    operation.status === 'pending' && operation.until <= clock().getTime();
+  const starts = (draft: Draft) => {
+    const monday = planDates(draft.zone, clock())[0]!;
+    return [monday, new Date(Date.parse(monday) + 7 * dayMs).toISOString().slice(0, 10)];
+  };
+  const latest = (draft: Draft) =>
+    draft.messages.findLast((message) => message.role === 'assistant')?.content ?? null;
+
+  function view(draft: Draft): CoachingView {
+    const { revision, sharing, messages, week, savedPlanId } = draft;
+    return {
+      revision,
+      sharing,
+      messages,
+      week,
+      savedPlanId,
+      proposedPlan: latest(draft),
+      starts: starts(draft),
+      receipts: draft.operations.map(({ id, kind, status, error, until }) =>
+        status === 'pending' && until <= clock().getTime()
+          ? { id, kind, status: 'failed', error: 'interrupted' }
+          : { id, kind, status, error },
+      ),
+    };
+  }
+
+  async function materialize(client: PoolClient, account: Account, draft: Draft, value: unknown) {
+    if (!draft.week || !latest(draft)) throw new OnboardingError(409, 'coaching_week_required');
+    const { facts, week } = formattedCoachingWeek(value, draft.week);
+    await fresh(client, account);
+    const id = randomUUID();
+    await client.query(
+      `INSERT INTO fitquest.training_summaries
+      (user_id,revision,document,time_zone,source_conversation,coaching_source)
+      VALUES($1,1,$2,$3,$4,$5)`,
+      [
+        account.userId,
+        JSON.stringify(facts),
+        draft.zone,
+        draft.id,
+        JSON.stringify({ plan: latest(draft) }),
+      ],
+    );
+    await client.query(
+      `INSERT INTO fitquest.training_plans
+      (user_id,id,summary_revision,summary,time_zone,dates,catalog_version,schema_version,document_plan,review_state,review_revision)
+      VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,'draft',1)`,
+      [
+        account.userId,
+        id,
+        JSON.stringify(facts),
+        draft.zone,
+        JSON.stringify(draft.week.dates),
+        catalog.version,
+        documentPlanVersion,
+        JSON.stringify(week),
+      ],
+    );
+    draft.savedPlanId = id;
+  }
+
+  return {
+    read: (account: Account) =>
+      tx(
+        account,
+        async (client) => {
+          const draft = await current(client, account);
+          return { draft: draft ? view(draft) : null };
+        },
+        { readOnly: true },
+      ),
+
+    consent: (account: Account, sharing: boolean, timeZone: string) =>
+      tx(account, async (client) => {
+        let draft = await current(client, account);
+        if (sharing && !draft?.savedPlanId) await fresh(client, account);
+        if (!draft) {
+          if (!sharing) return { draft: null };
+          draft = {
+            id: randomUUID(),
+            zone: checkTimeZone(timeZone),
+            sharing: false,
+            revision: 0,
+            consentRevision: 0,
+            messages: [],
+            week: null,
+            savedPlanId: null,
+            operations: [],
+          };
+        }
+        if (draft.sharing !== sharing) {
+          draft.sharing = sharing;
+          draft.revision++;
+          draft.consentRevision++;
+          await save(client, account, draft);
+        }
+        return { draft: view(draft) };
+      }),
+
+    async command(account: Account, command: CoachingCommand, authorize: () => Promise<boolean>) {
+      if (!provider || provider.purpose === 'evaluation')
+        throw new OnboardingError(503, 'ai_disabled');
+      const claim = await tx(account, async (client) => {
+        const draft = await current(client, account);
+        if (!draft) throw new OnboardingError(409, 'coaching_consent_required');
+        const hash = createHash('sha256').update(JSON.stringify(command)).digest('hex');
+        const replay = draft.operations.find((op) => op.id === command.operationId);
+        if (replay && replay.hash !== hash) throw new OnboardingError(409, 'operation_conflict');
+        if (replay) return { draft: view(draft) };
+        if (draft.revision !== command.revision)
+          throw new OnboardingError(409, 'revision_conflict');
+        if (!draft.sharing) throw new OnboardingError(409, 'coaching_consent_required');
+        await fresh(client, account);
+        if (draft.operations.length >= 24) throw new OnboardingError(409, 'storage_limit');
+        const pending = draft.operations.find((op) => op.status === 'pending');
+        if (pending && !overdue(pending)) throw new OnboardingError(409, 'coaching_pending');
+        if (pending) {
+          pending.status = 'failed';
+          pending.error = 'interrupted';
+          await client.query('SELECT fitquest.settle_onboarding($1,$2)', [pending.attempt, null]);
+        }
+
+        const transcript = draft.messages.slice();
+        let dates: string[] | undefined;
+        if (command.kind === 'send') transcript.push({ role: 'user', content: command.text });
+        if (command.kind === 'week') {
+          if (!latest(draft) || draft.week)
+            throw new OnboardingError(409, 'coaching_plan_required');
+          if (!starts(draft).includes(command.start))
+            throw new OnboardingError(422, 'invalid_request');
+          dates = Array.from({ length: 7 }, (_, index) =>
+            new Date(Date.parse(command.start) + index * dayMs).toISOString().slice(0, 10),
+          );
+          transcript.push({
+            role: 'user',
+            content: `Give me the detailed workout plan for the first week of this plan, Monday ${dates[0]} through Sunday ${dates[6]}.`,
+          });
+        }
+        if (command.kind === 'format' && !draft.week)
+          throw new OnboardingError(409, 'coaching_week_required');
+        const format =
+          command.kind === 'format' && draft.week
+            ? {
+                ...draft.week,
+                reports: draft.messages
+                  .filter((message) => message.role === 'user')
+                  .map((message) => message.content),
+              }
+            : undefined;
+        const tokens = tokenLimits[command.kind];
+        const request = prepareCoaching(provider, transcript, tokens, format);
+        const attempt = randomUUID();
+        await client.query(
+          `INSERT INTO fitquest.onboarding_attempts
+          (user_id,id,purpose,state,model,prompt_version,schema_version)
+          VALUES($1,$2,'app','not_dispatched',$3,$4,$4)`,
+          [
+            account.userId,
+            attempt,
+            provider.model,
+            command.kind === 'format' ? 'coaching_week_v1' : 'coaching_plain_v1',
+          ],
+        );
+        const error = await reserveAI(client, attempt, request.maximum, provider.capMicro);
+        const operation: Operation = {
+          id: command.operationId,
+          hash,
+          attempt,
+          kind: command.kind,
+          status: error ? 'failed' : 'pending',
+          error,
+          until: clock().getTime() + timeoutMs + 10_000,
+        };
+        draft.operations.push(operation);
+        draft.revision++;
+        await save(client, account, draft);
+        return {
+          draft: view(draft),
+          work: error
+            ? undefined
+            : {
+                operation,
+                request,
+                transcript,
+                dates,
+                tokens,
+                consentRevision: draft.consentRevision,
+              },
+        };
+      });
+      const work = claim.work;
+      if (!work) return { draft: claim.draft };
+
+      let dispatch: Promise<ProviderResult> | undefined;
+      let dispatchError = 'coaching_consent_required';
+      try {
+        if (!(await authorize())) dispatchError = 'session_ended';
+        else
+          await tx(account, async (client) => {
+            const draft = await current(client, account);
+            if (
+              !draft?.sharing ||
+              draft.consentRevision !== work.consentRevision ||
+              !draft.operations.some(
+                (op) => op.id === command.operationId && op.status === 'pending' && !overdue(op),
+              )
+            )
+              return;
+            await fresh(client, account);
+            dispatch = Promise.resolve(
+              provider.call(work.request.body, AbortSignal.timeout(timeoutMs), work.tokens),
+            );
+            dispatch.catch(() => {});
+          });
+      } catch {
+        dispatchError = 'unavailable';
+      }
+      const result = dispatch
+        ? await dispatch.catch(() => ({ failure: 'provider_error' }) as ProviderResult)
+        : undefined;
+      await tx(
+        account,
+        (client) =>
+          client.query('SELECT fitquest.settle_onboarding($1,$2)', [
+            work.operation.attempt,
+            !dispatch ? 0 : result?.usage ? provider.cost(result.usage) : null,
+          ]),
+        { settlement: true },
+      );
+
+      const live = await authorize().catch(() => false);
+      // Even after a session change, mark this particular receipt failed without publishing any content.
+      const state = await tx(
+        account,
+        async (client) => {
+          const draft = await current(client, account);
+          const operation = draft?.operations.find((op) => op.id === command.operationId);
+          if (!draft || !operation || operation.status !== 'pending')
+            return { draft: draft ? view(draft) : null };
+          const active =
+            live &&
+            (
+              await client.query('SELECT fitquest.session_active($1,$2) AS active', [
+                account.sessionId,
+                account.userId,
+              ])
+            ).rows[0]?.active;
+          let failure = !active
+            ? 'session_ended'
+            : !draft.sharing || draft.consentRevision !== work.consentRevision
+              ? 'coaching_consent_required'
+              : !result
+                ? dispatchError
+                : result.failure;
+          if (!failure && overdue(operation)) failure = 'interrupted';
+          if (!failure && (!result?.usage || provider.cost(result.usage) > work.request.maximum))
+            failure = 'provider_error';
+          if (!failure) {
+            await client.query('SAVEPOINT coaching_result');
+            try {
+              await fresh(client, account);
+              if (command.kind === 'format')
+                await materialize(client, account, draft, result?.proposal);
+              else {
+                const text = result?.rawText;
+                if (
+                  !text?.trim() ||
+                  Buffer.byteLength(text) > (command.kind === 'week' ? 24000 : 12000)
+                )
+                  throw new OnboardingError(422, 'incomplete');
+                if (command.kind === 'week') draft.week = { dates: work.dates!, text };
+                else {
+                  draft.messages = [...work.transcript, { role: 'assistant', content: text }];
+                  draft.week = null;
+                }
+              }
+            } catch (error) {
+              await client.query('ROLLBACK TO SAVEPOINT coaching_result');
+              failure = error instanceof OnboardingError ? error.code : 'invalid_coaching_week';
+            }
+            await client.query('RELEASE SAVEPOINT coaching_result');
+          }
+          operation.status = failure ? 'failed' : 'completed';
+          operation.error = failure;
+          draft.revision++;
+          await save(client, account, draft);
+          return { draft: view(draft) };
+        },
+        { settlement: true },
+      );
+      if (
+        !live ||
+        state.draft?.receipts.find((receipt) => receipt.id === command.operationId)?.error ===
+          'session_ended'
+      )
+        throw new OnboardingError(401, 'session_ended');
+      return state;
+    },
+  };
+}
+
+export type CoachingService = ReturnType<typeof coachingService>;

@@ -17,6 +17,7 @@ import {
 import { GenderSelect } from './GenderSelect';
 import { BirthdayPicker } from './BirthdayPicker';
 import { OnboardingScreen } from '../onboarding/OnboardingScreen';
+import { CoachingScreen } from '../coaching/CoachingScreen';
 import {
   hasAcceptedTraining,
   TrainingError,
@@ -91,6 +92,9 @@ function AccountProfileForm({
   const [savedFirstName, setSavedFirstName] = useState<string | null>(null);
   const [recovery, setRecovery] = useState<RecoveryRequest | undefined>();
   const [onboarding, setOnboarding] = useState(false);
+  const [coaching, setCoaching] = useState(false);
+  const [coachingAvailable, setCoachingAvailable] = useState(false);
+  const [coachingWeek, setCoachingWeek] = useState(false);
   const [onboardingNotice, setOnboardingNotice] = useState('');
   const [training, setTraining] = useState(false);
   const [initialTraining, setInitialTraining] = useState<TrainingState | undefined>();
@@ -101,7 +105,8 @@ function AccountProfileForm({
   const [accessCheck, setAccessCheck] = useState(0);
 
   useEffect(() => {
-    if (editingProfile || !userId || savedFirstName === null || onboarding || training) return;
+    if (editingProfile || !userId || savedFirstName === null || onboarding || coaching || training)
+      return;
     let active = true;
     let controller: AbortController | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -120,6 +125,7 @@ function AccountProfileForm({
         if (!active || current.signal.aborted) return;
         const saved = await trainingRequest('', 'GET', undefined, token, current.signal);
         if (active && controller === current && !current.signal.aborted) {
+          setCoachingAvailable(saved.coachingAvailable === true);
           setTrainingAccess(hasAcceptedTraining(saved) ? 'saved' : 'empty');
           if (saved.summary || saved.plans.length || hasAcceptedTraining(saved)) {
             setInitialTraining(saved);
@@ -155,7 +161,7 @@ function AccountProfileForm({
       clearTimeout(timeout);
       subscription.remove();
     };
-  }, [userId, savedFirstName, onboarding, training, accessCheck]);
+  }, [userId, savedFirstName, onboarding, coaching, training, accessCheck]);
 
   function returnToGreeting() {
     setInitialTraining(undefined);
@@ -294,6 +300,27 @@ function AccountProfileForm({
   }
 
   if (savedFirstName !== null) {
+    if (coaching && userId)
+      return (
+        <CoachingScreen
+          userId={userId}
+          accessToken={accessToken}
+          backLabel={training ? 'Back to saved week' : 'Back to setup'}
+          onAccount={onAccount}
+          onSessionEnded={onSessionEnded}
+          onBack={() => {
+            setCoaching(false);
+            if (!training) setOnboarding(true);
+          }}
+          onReview={() => {
+            setCoaching(false);
+            setInitialTraining(undefined);
+            setGenerateOnOpen(false);
+            setCoachingWeek(true);
+            setTraining(true);
+          }}
+        />
+      );
     if (training && userId)
       return (
         <TrainingScreen
@@ -305,6 +332,16 @@ function AccountProfileForm({
           onSessionEnded={onSessionEnded}
           generateOnOpen={generateOnOpen}
           initialState={initialTraining}
+          initialTab={coachingWeek ? 'week' : undefined}
+          onCoaching={
+            coachingAvailable
+              ? () => {
+                  setCoachingWeek(true);
+                  setInitialTraining(undefined);
+                  setCoaching(true);
+                }
+              : undefined
+          }
           onClarify={(request) => {
             setRecovery(request);
             setTraining(false);
@@ -324,6 +361,14 @@ function AccountProfileForm({
           accessToken={accessToken}
           onSessionEnded={onSessionEnded}
           onProfileSetup={returnToProfileSetup}
+          onCoaching={
+            !recovery && coachingAvailable
+              ? () => {
+                  setOnboarding(false);
+                  setCoaching(true);
+                }
+              : undefined
+          }
           onClose={(message, summarySaved) => {
             setInitialTraining(undefined);
             setTrainingAccess('checking');

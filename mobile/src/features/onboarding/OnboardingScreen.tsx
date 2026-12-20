@@ -26,6 +26,7 @@ type OnboardingProps = {
   accessToken: () => Promise<string>;
   onSessionEnded?: () => void;
   onProfileSetup?: () => void;
+  onCoaching?: () => void;
   onClose: (message?: string, summarySaved?: boolean) => void;
   drafts?: OnboardingDraftStore;
 };
@@ -66,6 +67,7 @@ function AccountOnboardingScreen({
   recovery,
   accepted,
   onAccepted,
+  onCoaching,
   drafts = privateDrafts,
 }: OnboardingProps & { accepted: boolean; onAccepted: () => void }) {
   const [conversation, setConversation] = useState<OnboardingConversation | null>(null);
@@ -458,6 +460,7 @@ function AccountOnboardingScreen({
             Provider retention and backups are separate.
           </Text>
           {button('Continue to onboarding', () => void start())}
+          {onCoaching && button('Try conversational planning', onCoaching, busy, true)}
         </>
       ) : conversation?.context.intake ? (
         <>

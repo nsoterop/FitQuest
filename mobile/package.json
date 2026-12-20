@@ -32,6 +32,10 @@
     },
     "@expo/cli": {
       "zod": "4.6.6"
-    }
+    },
+    "@expo/fingerprint": {
+      "minimatch": "11.0.19"
+    },
+    "glob@^13.0.0": "14.0.6"
   }
 }

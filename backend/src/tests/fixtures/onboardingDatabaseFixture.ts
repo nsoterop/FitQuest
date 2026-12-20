@@ -15,6 +15,7 @@ import { verifyOutlineDatabase } from './outlineDatabaseFixture.js';
 import { verifyCoachingDatabase } from './coachingDatabaseFixture.js';
 import { trainingFixture, fixtureOutline, fixtureDetail } from './planningFixture.js';
 import { verifyPlanReviewDatabase } from './planReviewDatabaseFixture.js';
+import { verifyCoachingWeekDatabase } from './coachingWeekDatabaseFixture.js';
 import { verifyWeeklyDatabase } from './weeklyDatabaseFixture.js';
 import { verifyReadinessDatabase } from './readinessDatabaseFixture.js';
 import { verifyPlanningDatabase } from './planningDatabaseFixture.js';
@@ -2201,6 +2202,78 @@ export async function verifyOnboardingDatabase(
         owner.query('UPDATE fitquest.onboarding_conversations SET revision=-1 WHERE id=$1', [a.id]),
         { code: '23514' },
       );
+    },
+  );
+  await verifyCoachingWeekDatabase(t, owner, pool, profiles);
+  await t.test(
+    'evaluation cap migration preserves accounting and keeps the hosted lifetime gate',
+    async () => {
+      const migration = await readFile(
+        new URL(
+          '../../../../database/migrations/20261220232608_raise_evaluation_cap_to_half_dollar.sql',
+          import.meta.url,
+        ),
+        'utf8',
+      );
+      const c = await owner.connect();
+      try {
+        await c.query('BEGIN');
+        await c.query(
+          `UPDATE fitquest.ai_budget SET cap_micro=7000000,evaluation_cap_micro=250000,
+         spent_micro=2400000,reserved_micro=90000,evaluation_spent_micro=200000,
+         evaluation_reserved_micro=15000,app_enabled=false WHERE id IS TRUE`,
+        );
+        const selectBudget = 'SELECT * FROM fitquest.ai_budget WHERE id IS TRUE';
+        const selectFunctionDefinitions = `SELECT
+        pg_get_functiondef('fitquest.reserve_onboarding(uuid,bigint,bigint)'::regprocedure) AS reserve,
+        pg_get_functiondef('fitquest.settle_onboarding(uuid,bigint)'::regprocedure) AS settle`;
+        const before = (await c.query(selectBudget)).rows[0];
+        const functions = (await c.query(selectFunctionDefinitions)).rows;
+        await c.query('SAVEPOINT wrong_cap');
+        await c.query('UPDATE fitquest.ai_budget SET evaluation_cap_micro=249999 WHERE id IS TRUE');
+        await assert.rejects(c.query(migration), { code: '55000' });
+        await c.query('ROLLBACK TO SAVEPOINT wrong_cap');
+        await c.query(migration);
+        assert.deepEqual((await c.query(selectBudget)).rows[0], {
+          ...before,
+          evaluation_cap_micro: '500000',
+        });
+        assert.deepEqual((await c.query(selectFunctionDefinitions)).rows, functions);
+        await c.query('SAVEPOINT above_cap');
+        await assert.rejects(
+          c.query('UPDATE fitquest.ai_budget SET evaluation_cap_micro=500001 WHERE id IS TRUE'),
+          { code: '23514' },
+        );
+        await c.query('ROLLBACK TO SAVEPOINT above_cap');
+
+        async function reserve(maximum: number) {
+          const id = randomUUID();
+          await c.query(
+            `INSERT INTO fitquest.onboarding_attempts(user_id,id,purpose,state,model,prompt_version,schema_version)
+           VALUES($1,$2,'evaluation','not_dispatched','synthetic','cap-migration','test')`,
+            [alice.userId, id],
+          );
+          return (
+            await c.query('SELECT fitquest.reserve_onboarding($1,$2,7000000) AS allowed', [
+              id,
+              maximum,
+            ])
+          ).rows[0].allowed;
+        }
+        await c.query("SELECT set_config('fitquest.user_id',$1,true)", [alice.userId]);
+        await c.query('SAVEPOINT reservation_boundary');
+        await c.query('SET LOCAL ROLE fitquest_app');
+        assert.equal(await reserve(285000), true);
+        assert.equal(await reserve(1), false);
+        await c.query('ROLLBACK TO SAVEPOINT reservation_boundary');
+        await c.query('UPDATE fitquest.ai_budget SET spent_micro=6880000 WHERE id IS TRUE');
+        await c.query('SET LOCAL ROLE fitquest_app');
+        assert.equal(await reserve(30001), false);
+        assert.equal(await reserve(30000), true);
+      } finally {
+        await c.query('ROLLBACK');
+        c.release();
+      }
     },
   );
 }

@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import {
   validJournalDocument,
   validJournalCommand,
+  averageRunPace,
+  journalHasWork,
   resultLogged,
   type JournalDocument,
 } from '../../shared/journalContract.js';
@@ -71,6 +73,28 @@ test('journal validates actual shape and explicit units without enforcing prescr
       userId: randomUUID(),
     }),
   );
+});
+test('run actuals require positive finite distance, elapsed whole seconds and an explicit unit', () => {
+  const base: JournalDocument = { ...doc(), version: 2, results: [] };
+  const run = { distance: 3.1, unit: 'mi' as const, elapsedSeconds: 1800, recorded: true };
+  assert(validJournalDocument({ ...base, run }));
+  assert(!validJournalDocument({ ...base, version: 1, run }));
+  assert.equal(averageRunPace(run), 581);
+  assert.equal(averageRunPace({ ...run, distance: 10, unit: 'km', elapsedSeconds: 3723 }), 372);
+  assert(journalHasWork({ ...base, run }));
+  assert(!journalHasWork({ ...base, run: null }));
+  assert(validJournalDocument({ ...base, run: { ...run, recorded: false, elapsedSeconds: null } }));
+  for (const invalid of [
+    { distance: 0 },
+    { distance: Infinity },
+    { distance: null },
+    { elapsedSeconds: 0 },
+    { elapsedSeconds: 30.5 },
+    { elapsedSeconds: null },
+    { unit: 'm' },
+    { pace: 581 },
+  ])
+    assert(!validJournalDocument({ ...base, run: { ...run, ...invalid } }));
 });
 test('v4 metadata is a small strict hint, hidden from previews; v3 remains valid unchanged', () => {
   const dates = Array.from({ length: 7 }, (_, i) => `2026-10-${String(5 + i).padStart(2, '0')}`),

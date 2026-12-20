@@ -175,6 +175,39 @@ test('logging capability protects v2 writes and reads while preserving v1 journa
   });
   assert.equal(allowed.statusCode, 200);
   assert.equal(writes, 1);
+  const runHeaders = { ...modernHeaders, 'x-fitquest-run': '1' };
+  const run = { distance: 3.1, unit: 'mi' as const, elapsedSeconds: 1800, recorded: true };
+  j.document.run = run;
+  j.document.outcome = 'finished';
+  const read = (headers: Record<string, string>) =>
+    app.inject({ method: 'GET', url: '/workout-journal/' + j.id, headers });
+  const earlierClient = await read(modernHeaders);
+  assert.equal(earlierClient.statusCode, 200);
+  assert.equal(Object.hasOwn(earlierClient.json().document, 'run'), false);
+  assert.deepEqual((await read(runHeaders)).json().document.run, run);
+  assert.equal(
+    (
+      await app.inject({
+        method: 'POST',
+        url: '/workout-journal/commands',
+        headers: modernHeaders,
+        payload,
+      })
+    ).statusCode,
+    409,
+  );
+  assert.equal(
+    (
+      await app.inject({
+        method: 'POST',
+        url: '/workout-journal/commands',
+        headers: runHeaders,
+        payload,
+      })
+    ).statusCode,
+    200,
+  );
+  assert.equal(writes, 2);
 });
 
 test('GET /health returns the public API health contract', async (t) => {

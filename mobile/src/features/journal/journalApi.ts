@@ -52,6 +52,7 @@ export async function journalRequest<
       headers: {
         Authorization: `Bearer ${token}`,
         'X-FitQuest-Logging': '2',
+        'X-FitQuest-Run': '1',
         ...(command ? { 'Content-Type': 'application/json' } : {}),
       },
       body: command ? JSON.stringify(command) : undefined,

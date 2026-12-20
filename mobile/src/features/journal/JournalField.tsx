@@ -12,6 +12,7 @@ export function JournalField({
   multiline = false,
   disabled = false,
   suggested = false,
+  selectOnFocus = false,
   maxLength,
   hideLabel = false,
 }: {
@@ -24,6 +25,7 @@ export function JournalField({
   multiline?: boolean;
   disabled?: boolean;
   suggested?: boolean;
+  selectOnFocus?: boolean;
   maxLength?: number;
   hideLabel?: boolean;
 }) {
@@ -44,7 +46,7 @@ export function JournalField({
       <TextInput
         accessibilityLabel={label}
         value={value}
-        selectTextOnFocus={suggested}
+        selectTextOnFocus={suggested || selectOnFocus}
         onChangeText={onChange}
         editable={!disabled}
         keyboardType={numeric ? (integer ? 'number-pad' : 'decimal-pad') : 'default'}

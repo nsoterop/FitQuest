@@ -60,6 +60,15 @@ function projectJournalRecord(r: ProgressJournalRow) {
       timeZone: d.timeZone,
       outcome: d.outcome,
       notes: d.notes,
+      ...(d.run?.recorded && ['finished', 'completed', 'partial'].includes(d.outcome)
+        ? {
+            run: {
+              distance: d.run.distance,
+              unit: d.run.unit,
+              elapsedSeconds: d.run.elapsedSeconds,
+            },
+          }
+        : {}),
       results: d.results
         .filter((x) => !x.removed)
         .map((x) => ({
