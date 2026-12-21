@@ -2818,7 +2818,7 @@ test('rendered distributed sessions retain phases, exact distances, optional wor
   assert.match(visible, /Mobility\nEvening/);
   assert.match(
     visible,
-    /Warm-up\nOutdoor walking — 5 min \(easy\)\nMain\n4 rounds: Standing-start acceleration — 20 m \(moderate\) → Outdoor walking — 1 min easy recovery \(3 recoveries; none after last round\)\nCool-down\nOutdoor walking — 3 min \(easy\)\nOptional\nOutdoor walking — 3 km/,
+    /Warm-up\nOutdoor walking — 5 min \(easy\)\nMain\n4 rounds: Standing-start acceleration — 20 m \(moderate\) → Outdoor walking — 1 min easy recovery \(3 recoveries; none after last round\)\nCool-down\nOutdoor walking — 3 min \(easy\)\nOptional\nOutdoor walking — 1\.864 mi/,
   );
   assert.doesNotMatch(visible, /2 miles|0\.01|Synthetic instructions/);
   assert.equal((visible.match(/4 rounds:/g) ?? []).length, 1);
@@ -6189,6 +6189,174 @@ async function journalEdit(screen, label, value) {
     await flush();
   });
 }
+test('run-only journal uses Account distance units, keeps the date and stored run stable, and drops redundant completion', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { DistanceUnitsProvider, DistanceUnitSetting } =
+    await import('../src/features/account/DistanceUnitPreference.tsx');
+  const { distancePreferenceCache } =
+    await import('../src/features/account/productDraftStorage.ts');
+  const j = journalFixture();
+  j.document.title = 'Easy run';
+  j.document.performedAt = '2026-10-05T02:30:00.000Z';
+  j.document.timeZone = 'America/New_York';
+  j.snapshot.workoutMarkdown = 'Keep the effort easy.';
+  j.snapshot.exercises = [
+    {
+      ...j.snapshot.exercises[2],
+      name: 'Easy run',
+      prescription: '2 miles. Keep the effort easy.',
+    },
+  ];
+  j.document.results = [{ ...j.document.results[2], name: 'Easy run', completed: false }];
+  j.document.run = { distance: 2, unit: 'mi', elapsedSeconds: 1200, recorded: false };
+  j.document.version = 2;
+  j.document.results[0].notes = '';
+  j.document.results[0].groups[0].confirmed = false;
+  const server = journalServer(j);
+  const originalZone = Intl.DateTimeFormat.prototype.resolvedOptions;
+  t.mock.method(Intl.DateTimeFormat.prototype, 'resolvedOptions', function () {
+    return { ...originalZone.call(this), timeZone: 'Asia/Tokyo' };
+  });
+  let screen;
+  function Show({ settings = false }) {
+    return React.createElement(
+      DistanceUnitsProvider,
+      { key: 'alice', userId: 'alice' },
+      settings
+        ? React.createElement(DistanceUnitSetting)
+        : React.createElement(JournalScreen, {
+            userId: 'alice',
+            journalId: j.id,
+            accessToken: async () => 'alice-token',
+            onBack: () => {},
+          }),
+    );
+  }
+  await act(async () => {
+    screen = TestRenderer.create(React.createElement(Show, { settings: true }));
+    await flush();
+  });
+  t.after(async () => act(async () => screen.unmount()));
+  await act(async () => {
+    press(screen, 'Kilometers (km)');
+    await flush();
+  });
+  assert.equal(await distancePreferenceCache.read('alice'), 'km');
+  assert.equal(await distancePreferenceCache.read('bob'), null);
+  await act(async () => {
+    screen.update(React.createElement(Show));
+    await flush();
+    await flush();
+  });
+  const date = input(screen, 'Performed date (YYYY-MM-DD)');
+  assert.equal(date.props.value, '2026-10-05');
+  assert.equal(input(screen, 'Run distance in kilometers').props.value, '3.219');
+  assert.match(renderedTrainingText(screen), /Average pace 6:13 \/km/);
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Completed Easy run' }).length, 0);
+  assert.doesNotMatch(
+    renderedTrainingText(screen),
+    /Run summary|Session details|Performed time zone|Saved outcome/,
+  );
+  const info = await exerciseInfoText(screen, 'Easy run');
+  assert.match(info, /Keep the effort easy/);
+  assert.match(info, /Previously marked incomplete/);
+  assert.equal(server.commands.length, 0);
+  await journalEdit(screen, 'Elapsed minutes', '21');
+  await act(async () => {
+    press(screen, 'Finish session');
+    await flush();
+    await flush();
+  });
+  assert.deepEqual(server.current.document.run, {
+    distance: 2,
+    unit: 'mi',
+    elapsedSeconds: 1260,
+    recorded: true,
+  });
+  assert.equal(server.current.document.performedDate, '2026-10-04');
+  assert.equal(server.current.document.results[0].completed, false);
+  assert.equal(server.current.document.performedAt, j.document.performedAt);
+  assert.match(renderedTrainingText(screen), /3\.219 km · 21:00 · 6:31 \/km/);
+});
+
+test('workout history localizes UTC instants while keeping manually selected days stable', async (t) => {
+  const { JournalHistory } = await import('../src/features/journal/JournalScreen.tsx');
+  globalThis.__fitquestSecure.clear();
+  const options = Intl.DateTimeFormat.prototype.resolvedOptions;
+  let zone = 'America/New_York';
+  t.mock.method(Intl.DateTimeFormat.prototype, 'resolvedOptions', function () {
+    return { ...options.call(this), timeZone: zone };
+  });
+  let reads = 0;
+  const instant = '2026-10-05T02:30:00.000Z';
+  globalThis.fetch = async (url, request) => {
+    assert.equal(request.method, 'GET');
+    if (!String(url).includes('/workout-journal')) return { status: 200, json: async () => ({}) };
+    reads++;
+    const entry = {
+      performedDate: '2026-10-04',
+      revision: 1,
+      outcome: 'finished',
+      updatedAt: instant,
+    };
+    return {
+      status: 200,
+      json: async () => ({
+        items: [
+          { ...entry, id: randomUUID(), title: 'Automatic run', performedAt: instant },
+          { ...entry, id: randomUUID(), title: 'Manual day' },
+        ],
+        nextOffset: null,
+      }),
+    };
+  };
+  let screen;
+  await act(async () => {
+    screen = TestRenderer.create(
+      React.createElement(JournalHistory, {
+        userId: 'alice',
+        accessToken: async () => 'alice-token',
+        onBack: () => {},
+      }),
+    );
+    await flush();
+  });
+  t.after(async () => act(async () => screen.unmount()));
+  assert.ok(input(screen, 'Open Automatic run · 2026-10-04'));
+  zone = 'Asia/Tokyo';
+  await act(async () => {
+    for (const listener of globalThis.__fitquestAppStateListeners) listener('active');
+    await flush();
+  });
+  assert.ok(input(screen, 'Open Automatic run · 2026-10-05'));
+  assert.ok(input(screen, 'Open Manual day · 2026-10-04'));
+  assert.equal(reads, 1);
+});
+
+test('mixed run journal keeps strength, band walks and manually added activity controls', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  j.document.title = 'Trail run + strength';
+  j.document.results[2].name = j.snapshot.exercises[2].name = 'Lateral band walks';
+  const run = { ...j.document.results[2], id: randomUUID(), name: 'Walk/jog intervals' };
+  j.document.results.push(run);
+  j.snapshot.exercises.push({ ...j.snapshot.exercises[2], id: run.id, name: run.name });
+  journalServer(j);
+  const screen = await mountJournal(j);
+  t.after(async () => act(async () => screen.unmount()));
+  assert.ok(input(screen, 'Run distance in miles'));
+  assert.ok(input(screen, 'Dumbbell squat · set 1 · Weight (lb)'));
+  assert.ok(input(screen, 'Completed Lateral band walks'));
+  assert.equal(
+    screen.root.findAllByProps({ accessibilityLabel: 'Completed Walk/jog intervals' }).length,
+    0,
+  );
+  await act(async () => press(screen, 'Add activity'));
+  await journalEdit(screen, 'Activity name', 'Run');
+  await act(async () => press(screen, 'Add named activity'));
+  assert.ok(input(screen, 'Options for Run'));
+});
+
 test('workout and journal cards summarize explicit objective doses and preserve full prescriptions in info', async (t) => {
   globalThis.__fitquestSecure.clear();
   const { WorkoutContent } = await import('../src/features/training/WorkoutContent.tsx');
@@ -6256,7 +6424,7 @@ test('workout and journal cards summarize explicit objective doses and preserve 
     {
       exercise: 'Steady walk',
       prescription: 'Minutes 10–20: Walk 2 km, then stretch.',
-      expected: '2 km',
+      expected: '1.243 mi',
     },
     {
       exercise: 'Easy trail run',
@@ -6320,17 +6488,37 @@ test('workout and journal cards summarize explicit objective doses and preserve 
   const server = journalServer(j);
   const journal = await mountJournal(j);
   t.after(async () => act(async () => journal.unmount()));
+  const runNames = new Set([
+    'Long easy run',
+    'Recovery jog',
+    'Run / walk intervals',
+    'Easy trail run',
+  ]);
   for (const screen of [workout, journal]) {
     const visible = renderedTrainingText(screen);
     for (const { exercise, prescription, expected } of examples) {
       const cardLines = visible.split('\n');
       const start = cardLines.indexOf(exercise);
-      assert(start >= 0, exercise);
-      assert(cardLines.slice(start + 1, start + 5).includes(expected), `${exercise}: ${expected}`);
+      if (screen === journal && runNames.has(exercise)) {
+        assert.equal(start, -1, exercise);
+      } else {
+        assert(start >= 0, exercise);
+        assert(
+          cardLines.slice(start + 1, start + 5).includes(expected),
+          `${exercise}: ${expected}`,
+        );
+      }
       if (prescription !== expected) assert(!visible.includes(prescription));
     }
-    for (const scenario of [examples[0], examples[2], examples[5], examples[8]]) {
+    for (const scenario of [examples[2], examples[8]]) {
       assert((await exerciseInfoText(screen, scenario.exercise)).includes(scenario.prescription));
+    }
+    for (const scenario of [examples[0], examples[5]]) {
+      assert(
+        (
+          await exerciseInfoText(screen, screen === journal ? j.document.title : scenario.exercise)
+        ).includes(scenario.prescription),
+      );
     }
   }
   assert.equal(server.commands.length, 0);

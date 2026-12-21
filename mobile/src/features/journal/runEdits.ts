@@ -1,3 +1,4 @@
+import { convertDistance, distanceNumber } from '../account/distanceUnits';
 import {
   averageRunPace,
   validRunDistance,
@@ -71,9 +72,42 @@ export function runPaceLabel(run: RunSummary) {
     : `${Math.floor(pace / 60)}:${String(pace % 60).padStart(2, '0')} /${run.unit}`;
 }
 
-export function runTotalsLabel(run: RunSummary) {
+export function runForDisplay(run: RunSummary, unit: RunDistanceUnit): RunSummary {
+  return {
+    ...run,
+    unit,
+    distance: run.distance === null ? null : convertDistance(run.distance, run.unit, unit),
+  };
+}
+
+export function runEditorView(
+  run: RunSummary,
+  fields: Record<string, string>,
+  preferred: RunDistanceUnit,
+) {
+  const projection = projectRun(run, fields);
+  const display = runForDisplay(projection.run, preferred);
+  if (
+    run.unit !== preferred &&
+    !projection.invalid.includes('run:distance') &&
+    (display.distance === null || validRunDistance(display.distance))
+  ) {
+    return {
+      ...projection,
+      run: display,
+      inputs: {
+        ...projection.inputs,
+        'run:distance': display.distance === null ? '' : distanceNumber(display.distance),
+      },
+    };
+  }
+  return projection;
+}
+
+export function runTotalsLabel(source: RunSummary, unit = source.unit) {
+  const run = runForDisplay(source, unit);
   const time = run.elapsedSeconds;
-  const parts = [run.distance === null ? '—' : `${run.distance} ${run.unit}`];
+  const parts = [run.distance === null ? '—' : `${distanceNumber(run.distance)} ${run.unit}`];
   if (time !== null) {
     const minutes = Math.floor(time / 60);
     const seconds = String(time % 60).padStart(2, '0');
@@ -92,10 +126,7 @@ export function confirmRun(doc: JournalDocument) {
 }
 
 export function convertRunDistance(distance: number, from: RunDistanceUnit, to: RunDistanceUnit) {
-  if (from === to) return distance;
-  const converted = from === 'mi' ? distance * 1.609344 : distance / 1.609344;
-  return Number(converted.toFixed(6));
+  return Number(convertDistance(distance, from, to).toFixed(6));
 }
 
-export const isRunningActivity = (name: string) =>
-  /\b(?:run|running|runs|jog|jogs|jogging|strides)\b/i.test(name);
+export { isRunningActivity, isRunCompletion } from '../../../../backend/src/shared/journalContract';

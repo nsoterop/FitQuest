@@ -1,3 +1,5 @@
+import type { RunDistanceUnit } from '../../../backend/src/shared/journalContract';
+import { distanceTarget } from '../features/account/distanceUnits';
 // Accept only an explicit dose at the beginning of the prescription or its work block.
 const amount = String.raw`\d+(?:\.\d+)?(?:\s*(?:[–—-]|to)\s*\d+(?:\.\d+)?)?`;
 const repCount = String.raw`\d{1,3}(?:\s*(?:[–—-]|to)\s*\d{1,3})?`;
@@ -26,7 +28,7 @@ function sideLabel(remainder: string) {
   return side ? ` per ${(side[1] ?? side[2] ?? side[3])!.toLowerCase()}` : '';
 }
 
-export function prescriptionDose(prescription: string) {
+export function prescriptionDose(prescription: string, distanceUnit: RunDistanceUnit = 'mi') {
   const work = prescription.trim().replace(clockLabel, '');
   const repeats = work.match(count);
   const lead = work.slice(repeats?.[0].length ?? 0).replace(action, '');
@@ -44,7 +46,7 @@ export function prescriptionDose(prescription: string) {
         : null;
     const formattedValue = value!.replace(/\s*(?:[-–—]|to)\s*/gi, '–');
     return {
-      text: `${repeats ? `${repeats[1]} × ` : ''}${formattedValue} ${formattedUnit}${minutes ? ` ${minutes} min` : ''}${side}`,
+      text: `${repeats ? `${repeats[1]} × ` : ''}${distanceTarget(formattedValue, formattedUnit, distanceUnit)}${minutes ? ` ${minutes} min` : ''}${side}`,
       repSide: /^rep/i.test(unit!) ? side : '',
       measured: !/^rep/i.test(unit!),
       explicitCount: !!repeats,

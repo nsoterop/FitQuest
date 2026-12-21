@@ -1,3 +1,4 @@
+import { DistanceUnitSetting } from './DistanceUnitPreference';
 import { WeightUnitSetting, useWeightUnits } from './WeightUnitPreference';
 import { weightNumber, weightLabel } from './weightUnits';
 import { Icon } from '../../components/Icon';
@@ -30,7 +31,7 @@ export function AccountView({
 }) {
   const { unit } = useWeightUnits();
   const [view, setView] = useState<
-      'account' | 'profile' | 'signout' | 'reset' | 'sharing' | 'units'
+      'account' | 'profile' | 'signout' | 'reset' | 'sharing' | 'units' | 'distance'
     >('account'),
     [profile, setProfile] = useState<SavedProfile | null>(null),
     [error, setError] = useState(''),
@@ -122,6 +123,7 @@ export function AccountView({
           <AccountLink label="Saved profile" onPress={() => setView('profile')} />
           <View style={ui.divider} />
           <AccountLink label="Weight units" onPress={() => setView('units')} />
+          <AccountLink label="Distance units" onPress={() => setView('distance')} />
           <View style={ui.divider} />
           <AccountLink label="Sharing permission" onPress={() => setView('sharing')} />
           <View style={ui.divider} />
@@ -137,6 +139,8 @@ export function AccountView({
         </>
       ) : view === 'units' ? (
         <WeightUnitSetting />
+      ) : view === 'distance' ? (
+        <DistanceUnitSetting />
       ) : view === 'reset' ? (
         <>
           <Text accessibilityRole="header" style={ui.title}>

@@ -1,5 +1,6 @@
 import { Text } from 'react-native';
 import type { ExerciseLogging } from '../../../backend/src/shared/exerciseLogging';
+import { useDistanceUnits } from '../features/account/DistanceUnitPreference';
 import { useWeightUnits } from '../features/account/WeightUnitPreference';
 import { weightLabel, weightNumber } from '../features/account/weightUnits';
 import { prescriptionDose } from './prescriptionDose';
@@ -48,7 +49,8 @@ export function ExercisePrescription({
   hint: ExerciseLogging;
 }) {
   const { unit } = useWeightUnits();
-  const compact = prescriptionDose(prescription ?? '');
+  const { unit: distanceUnit } = useDistanceUnits();
+  const compact = prescriptionDose(prescription ?? '', distanceUnit);
   const measured = compact.measured
     ? `${!compact.explicitCount && (hint.setCount ?? 0) > 1 ? `${hint.setCount} × ` : ''}${compact.text}`
     : '';

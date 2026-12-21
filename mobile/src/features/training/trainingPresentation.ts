@@ -1,3 +1,5 @@
+import { distanceTarget } from '../account/distanceUnits';
+import type { RunDistanceUnit } from '../../../../backend/src/shared/journalContract';
 import type { TrainingDay } from './trainingApi';
 type Session = TrainingDay['detail']['sessions'][number];
 type Prescription = Session['activities'][number];
@@ -79,7 +81,7 @@ export function validSessionMeaning(s: Session): boolean {
   }
   return true;
 }
-export function quantity(a: Prescription) {
+export function quantity(a: Prescription, distanceUnit?: RunDistanceUnit) {
   let amount: string;
   if (a.repRange)
     return `${a.repRange.min}–${a.repRange.max}${a.side === 'each' ? ' per side' : ''}`;
@@ -87,7 +89,13 @@ export function quantity(a: Prescription) {
     const t = a.distanceTarget;
     // A legacy meter quantity has no selected display target. Preserve it exactly.
     amount = t
-      ? `${t.value} ${t.unit === 'mi' ? (t.value === 1 ? 'mile' : 'miles') : t.unit}`
+      ? distanceUnit
+        ? distanceTarget(
+            String(t.value),
+            t.unit === 'mi' ? (t.value === 1 ? 'mile' : 'miles') : t.unit,
+            distanceUnit,
+          )
+        : `${t.value} ${t.unit === 'mi' ? (t.value === 1 ? 'mile' : 'miles') : t.unit}`
       : `${a.amount} m`;
   } else if (a.measure === 'seconds')
     amount = `${a.amount % 60 === 0 ? a.amount / 60 : a.amount} ${a.amount % 60 === 0 ? 'min' : 'sec'}`;
@@ -97,6 +105,7 @@ export function quantity(a: Prescription) {
 export function sessionRows(
   s: Session,
   names: TrainingDay['detail']['activities'],
+  distanceUnit?: RunDistanceUnit,
 ): { phase: string; text: string }[] {
   const rows: { phase: string; text: string }[] = [];
   for (let i = 0; i < s.activities.length; i++) {
@@ -106,13 +115,13 @@ export function sessionRows(
       const recovery = s.activities[pair.recoveryIndex]!;
       rows.push({
         phase: a.phase,
-        text: `${a.sets} rounds: ${names[a.id]!.name} — ${quantity(a)} (${a.effort}) → ${names[recovery.id]!.name} — ${quantity(recovery)} easy recovery (${recovery.sets} recoveries${pair.recoveries === 'between' ? '; none after last round' : '; after every round'})`,
+        text: `${a.sets} rounds: ${names[a.id]!.name} — ${quantity(a, distanceUnit)} (${a.effort}) → ${names[recovery.id]!.name} — ${quantity(recovery, distanceUnit)} easy recovery (${recovery.sets} recoveries${pair.recoveries === 'between' ? '; none after last round' : '; after every round'})`,
       });
       i = pair.recoveryIndex;
     } else
       rows.push({
         phase: a.phase,
-        text: `${names[a.id]!.name} — ${a.sets > 1 || a.measure === 'repetitions' ? `${a.sets} × ` : ''}${quantity(a)}${a.rir != null ? ` · ${a.rir} RIR` : ['easy', 'moderate', 'challenging'].includes(a.effort) ? ` (${a.effort})` : ''}${a.sets > 1 && a.restSeconds > 0 ? `; ${a.restSeconds} sec rest between sets` : ''}`,
+        text: `${names[a.id]!.name} — ${a.sets > 1 || a.measure === 'repetitions' ? `${a.sets} × ` : ''}${quantity(a, distanceUnit)}${a.rir != null ? ` · ${a.rir} RIR` : ['easy', 'moderate', 'challenging'].includes(a.effort) ? ` (${a.effort})` : ''}${a.sets > 1 && a.restSeconds > 0 ? `; ${a.restSeconds} sec rest between sets` : ''}`,
       });
   }
   return rows;

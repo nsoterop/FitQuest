@@ -176,7 +176,7 @@ export function journalStore(pool: Pool) {
       return tx(a, async (c) => {
         const rows = (
           await c.query(
-            `SELECT id,revision,document->>'title' AS title,document->>'performedDate' AS "performedDate",document->>'outcome' AS outcome,updated_at AS "updatedAt" FROM fitquest.workout_journals WHERE user_id=$1 ORDER BY updated_at DESC,id LIMIT 51 OFFSET $2`,
+            `SELECT id,revision,document->>'title' AS title,document->>'performedDate' AS "performedDate",document->>'performedAt' AS "performedAt",document->>'outcome' AS outcome,updated_at AS "updatedAt" FROM fitquest.workout_journals WHERE user_id=$1 ORDER BY updated_at DESC,id LIMIT 51 OFFSET $2`,
             [a.userId, offset],
           )
         ).rows;
@@ -307,11 +307,16 @@ export function journalStore(pool: Pool) {
                 })),
               };
             }
-            if (cmd.performedDate > journalToday(cmd.timeZone)) fail('future_journal', 422);
+            if (
+              cmd.performedDate > journalToday(cmd.timeZone) ||
+              (cmd.performedAt && Date.parse(cmd.performedAt) > Date.now() + 5 * 60_000)
+            )
+              fail('future_journal', 422);
             const document = {
               version: 1,
               title,
               performedDate: cmd.performedDate,
+              ...(cmd.performedAt ? { performedAt: cmd.performedAt } : {}),
               timeZone: cmd.timeZone,
               outcome: 'in_progress',
               notes: '',
@@ -343,10 +348,20 @@ export function journalStore(pool: Pool) {
           if (r.document.version === 2 && cmd.document.version !== 2)
             fail('journal_client_update_required');
           // Earlier v2 clients save whole documents without the run field.
-          const document =
-            !Object.hasOwn(cmd.document, 'run') && Object.hasOwn(r.document, 'run')
-              ? { ...cmd.document, run: r.document.run }
-              : cmd.document;
+          const document = { ...cmd.document };
+          if (!Object.hasOwn(document, 'run') && Object.hasOwn(r.document, 'run'))
+            document.run = r.document.run;
+          // Older clients omit the instant. Keep it only while the original calendar date/zone remains.
+          if (document.performedAt && document.performedAt !== r.document.performedAt)
+            fail('journal_identity_changed', 422);
+          if (
+            !Object.hasOwn(document, 'performedAt') &&
+            r.document.performedAt &&
+            document.performedDate === r.document.performedDate &&
+            document.timeZone === r.document.timeZone
+          )
+            document.performedAt = r.document.performedAt;
+          if (document.performedAt === null) delete document.performedAt;
           if (
             document.run?.recorded &&
             document.outcome !== 'finished' &&

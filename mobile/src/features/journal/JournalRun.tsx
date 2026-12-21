@@ -1,12 +1,8 @@
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Action, ui } from '../../components/Design';
-import {
-  validRunDistance,
-  type RunDistanceUnit,
-  type RunSummary,
-} from '../../../../backend/src/shared/journalContract';
+import type { RunDistanceUnit, RunSummary } from '../../../../backend/src/shared/journalContract';
 import { JournalField } from './JournalField';
-import { convertRunDistance, projectRun, runPaceLabel, type RunField } from './runEdits';
+import { runEditorView, runPaceLabel, type RunField } from './runEdits';
 
 export function JournalRun({
   run,
@@ -14,68 +10,40 @@ export function JournalRun({
   stacked,
   disabled,
   onChange,
-  onUnit,
+  preferredUnit,
+  showTitle = true,
   onClear,
 }: {
   run: RunSummary;
   fields: Record<string, string>;
   stacked: boolean;
   disabled: boolean;
-  onChange: (field: RunField, value: string) => void;
-  onUnit: (unit: RunDistanceUnit) => void;
+  preferredUnit: RunDistanceUnit;
+  showTitle?: boolean;
+  onChange: (field: RunField, value: string, unit?: RunDistanceUnit) => void;
   onClear: () => void;
 }) {
-  const projection = projectRun(run, fields);
+  const projection = runEditorView(run, fields, preferredUnit);
   const { inputs, invalid, unfinished } = projection;
   return (
     <View style={{ gap: 12, paddingVertical: 16 }}>
-      <Text accessibilityRole="header" style={ui.section}>
-        Run summary
-      </Text>
-      <Text style={ui.copy}>
-        Include walking and recovery intervals. Leave out other activities.
-      </Text>
+      {showTitle && (
+        <Text accessibilityRole="header" style={ui.section}>
+          Run summary
+        </Text>
+      )}
       <JournalField
-        label={run.unit === 'mi' ? 'Run distance in miles' : 'Run distance in kilometers'}
-        visibleLabel={`Distance (${run.unit})`}
+        label={
+          projection.run.unit === 'mi' ? 'Run distance in miles' : 'Run distance in kilometers'
+        }
+        visibleLabel={`Distance (${projection.run.unit})`}
         value={inputs['run:distance']}
         numeric
         selectOnFocus
         maxLength={16}
         disabled={disabled}
-        onChange={(raw) => onChange('run:distance', raw)}
+        onChange={(raw) => onChange('run:distance', raw, projection.run.unit)}
       />
-      {!disabled && (
-        <View style={stacked ? { gap: 8 } : ui.row}>
-          {(
-            [
-              ['mi', 'Miles'],
-              ['km', 'Kilometers'],
-            ] as const
-          ).map(([unit, label]) => {
-            const selected = run.unit === unit;
-            const disabled =
-              !selected &&
-              (invalid.includes('run:distance') ||
-                (projection.run.distance !== null &&
-                  !validRunDistance(convertRunDistance(projection.run.distance, run.unit, unit))));
-            return (
-              <Pressable
-                key={unit}
-                style={[ui.button, !selected && ui.secondary, disabled && ui.disabled]}
-                accessibilityRole="radio"
-                accessibilityState={{ selected, checked: selected, disabled }}
-                disabled={disabled}
-                onPress={() => {
-                  if (!selected) onUnit(unit);
-                }}
-              >
-                <Text style={[ui.buttonText, !selected && ui.secondaryText]}>{label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
       <Text style={ui.label}>Elapsed time</Text>
       <View style={stacked ? { gap: 8 } : ui.row}>
         {(['hours', 'minutes', 'seconds'] as const).map((part) => (
@@ -94,9 +62,6 @@ export function JournalRun({
         ))}
       </View>
       <Text style={ui.label}>Average pace {runPaceLabel(projection.run)}</Text>
-      {!run.recorded && projection.hasInput && !unfinished && (
-        <Text style={ui.copy}>Finish session to record this run.</Text>
-      )}
       {unfinished && (
         <Text accessibilityLiveRegion="polite" style={ui.error}>
           {invalid.includes('run:distance')

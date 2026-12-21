@@ -54,6 +54,7 @@ export async function journalRequest<
         ...accountRequestHeaders(token),
         'X-FitQuest-Logging': '2',
         'X-FitQuest-Run': '1',
+        'X-FitQuest-Workout-Date': '1',
         ...(command ? { 'Content-Type': 'application/json' } : {}),
       },
       body: command ? JSON.stringify(command) : undefined,

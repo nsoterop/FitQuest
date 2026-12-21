@@ -119,7 +119,12 @@ export function buildApp(
     const journalRequest = request.url.startsWith('/workout-journal');
     const legacyLogging = request.headers['x-fitquest-logging'] !== '2';
     const hideRun = journalRequest && request.headers['x-fitquest-run'] !== '1';
-    if (!hideRun && (!legacyLogging || (!journalRequest && !request.url.startsWith('/training'))))
+    const hidePerformedAt = journalRequest && request.headers['x-fitquest-workout-date'] !== '1';
+    if (
+      !hideRun &&
+      !hidePerformedAt &&
+      (!legacyLogging || (!journalRequest && !request.url.startsWith('/training')))
+    )
       return payload;
     const value = JSON.parse(payload);
     if (legacyLogging && journalRequest && value?.document?.version === 2) {
@@ -127,6 +132,10 @@ export function buildApp(
       return JSON.stringify({ code: 'journal_client_update_required' });
     }
     if (hideRun && value?.document) delete value.document.run;
+    if (hidePerformedAt) {
+      if (value?.document) delete value.document.performedAt;
+      if (Array.isArray(value?.items)) for (const item of value.items) delete item.performedAt;
+    }
     return JSON.stringify(legacyLogging ? legacyLoggingPayload(value) : value);
   });
 

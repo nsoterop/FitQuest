@@ -1,4 +1,8 @@
-import { fenceProductDrafts, weightPreferenceCache } from './productDraftStorage';
+import {
+  distancePreferenceCache,
+  fenceProductDrafts,
+  weightPreferenceCache,
+} from './productDraftStorage';
 import * as SecureStore from 'expo-secure-store';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Text, View } from 'react-native';
@@ -28,6 +32,7 @@ async function clearProductDrafts(id: string) {
     privateWeightDrafts.clear(id),
     clearNextWeekDraft(id),
     weightPreferenceCache.clear(id),
+    distancePreferenceCache.clear(id),
   ]);
 }
 

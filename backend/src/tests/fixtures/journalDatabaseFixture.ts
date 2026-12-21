@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { TestContext } from 'node:test';
 import type { Pool } from 'pg';
 import type { ProfileStore } from '../../features/account/profileStore.js';
+import { buildApp } from '../../app.js';
 import { journalStore } from '../../features/journal/journalStore.js';
 import { planningStore } from '../../features/planning/planningStore.js';
 import { intakeSummary } from '../../features/onboarding/fixedIntake.js';
@@ -77,6 +78,73 @@ export async function verifyJournalDatabase(
     };
     return { a, plan, document, history, cmd };
   }
+  await t.test(
+    'UTC workout instants round-trip privately; old clients preserve them and manual days stay fixed',
+    async (t) => {
+      const { a, cmd } = await fresh();
+      const instant = '2026-10-05T02:30:00.000Z';
+      const begin = {
+        ...cmd,
+        performedDate: '2026-10-04',
+        timeZone: 'America/New_York',
+        performedAt: instant,
+      };
+      const receipt = await store.command(a, begin);
+      assert.deepEqual(await store.command(a, begin), receipt);
+      const app = buildApp(false, { verifyAccount: async () => a, journal: store });
+      t.after(() => app.close());
+      const headers = {
+        authorization: 'Bearer synthetic',
+        'x-fitquest-logging': '2',
+        'x-fitquest-run': '1',
+      };
+      const modern = { ...headers, 'x-fitquest-workout-date': '1' };
+      const url = '/workout-journal/' + receipt.journalId;
+      const old = await app.inject({ url, headers });
+      assert.equal(old.statusCode, 200);
+      assert.equal(old.json().document.performedAt, undefined);
+      const history = await app.inject({ url: '/workout-journal', headers: modern });
+      assert.equal(history.json().items[0].performedAt, instant);
+      assert.equal(
+        (await app.inject({ url, headers: modern })).json().document.performedAt,
+        instant,
+      );
+      const j = await store.read(a, receipt.journalId);
+      const save = {
+        kind: 'save' as const,
+        operationId: randomUUID(),
+        journalId: j.id,
+        expectedRevision: j.revision,
+      };
+      await store.command(a, {
+        ...save,
+        document: { ...old.json().document, notes: 'Updated on older phone' },
+      });
+      assert.equal((await store.read(a, j.id)).document.performedAt, instant);
+      const edit = { ...save, expectedRevision: j.revision + 1, operationId: randomUUID() };
+      await store.command(a, {
+        ...edit,
+        document: {
+          ...j.document,
+          performedDate: '2026-10-06',
+          performedAt: null,
+          timeZone: 'UTC',
+        },
+      });
+      const selected = await store.read(a, j.id);
+      assert.equal(selected.document.performedDate, '2026-10-06');
+      assert.equal(selected.document.performedAt, undefined);
+      await assert.rejects(
+        store.command(a, {
+          ...edit,
+          expectedRevision: selected.revision,
+          operationId: randomUUID(),
+          document: j.document,
+        }),
+        { code: 'journal_identity_changed' },
+      );
+    },
+  );
   await t.test(
     'v2 notes and confirmation roundtrip with receipts; a v1 save cannot erase them',
     async () => {

@@ -5,6 +5,8 @@ import {
   supersetComponentName,
   isSupersetResult,
 } from '../../../../backend/src/shared/strengthSuperset';
+import { useDistanceUnits } from '../account/DistanceUnitPreference';
+import { deviceZone, displayJournalDate, useJournalZone } from './journalDate';
 import { useWeightUnits } from '../account/WeightUnitPreference';
 import { weightNumber, weightLabel, type WeightUnit } from '../account/weightUnits';
 import { ExercisePrescription, exerciseDisplayName } from '../../components/ExercisePrescription';
@@ -18,7 +20,6 @@ import { operationId } from '../onboarding/onboardingApi';
 import {
   journalToday,
   loggingModes,
-  resultLogged,
   type Journal,
   type JournalCommand,
   type JournalDocument,
@@ -43,10 +44,10 @@ import {
 import { acknowledgeJournal, journalProjection, journalSourceKey } from './journalEdits';
 import { JournalRun } from './JournalRun';
 import {
-  convertRunDistance,
   emptyRun,
   isRunField,
   isRunningActivity,
+  isRunCompletion,
   projectRun,
   runInputs,
   runTotalsLabel,
@@ -97,6 +98,8 @@ function JournalEditor({
   repeat = false,
 }: Access & { source?: JournalSource; journalId?: string; draftKey?: string; repeat?: boolean }) {
   const { unit } = useWeightUnits();
+  const { unit: distanceUnit, ready: distanceReady } = useDistanceUnits();
+  const zone = useJournalZone();
   const unitRef = useRef(unit);
   unitRef.current = unit;
   const [draft, setDraft] = useState<JournalDraft | null>(null),
@@ -162,22 +165,13 @@ function JournalEditor({
       change({ ...d, document, fields: { ...d.fields, [key]: value } });
     }
   }
-  function runChange(field: RunField, value: string) {
+  function runChange(field: RunField, value: string, inputUnit?: RunDistanceUnit) {
     const d = current.current;
     if (d?.document?.outcome !== 'in_progress') return;
-    const run = { ...(d.document.run ?? emptyRun), recorded: false };
+    const run = { ...(d.document.run ?? { ...emptyRun, unit: distanceUnit }), recorded: false };
     const fields = { ...d.fields, ...runInputs(run, d.fields), [field]: value };
+    if (field === 'run:distance' && inputUnit) run.unit = inputUnit;
     change({ ...d, document: { ...d.document, run }, fields });
-  }
-  function runUnitChange(unit: RunDistanceUnit) {
-    const d = current.current;
-    if (d?.document?.outcome !== 'in_progress') return;
-    const run = d.document.run ?? emptyRun;
-    const { run: projected } = projectRun(run, d.fields);
-    const fields = { ...d.fields };
-    if (projected.distance !== null)
-      fields['run:distance'] = String(convertRunDistance(projected.distance, run.unit, unit));
-    change({ ...d, document: { ...d.document, run: { ...run, unit, recorded: false } }, fields });
   }
   function clearRun() {
     const d = current.current;
@@ -227,14 +221,17 @@ function JournalEditor({
           await loadJournal(journalId);
           return;
         }
+        const startedAt = new Date();
+        const startedZone = deviceZone();
         const cmd: JournalCommand = {
           operationId: operationId(),
           kind: 'begin',
           source: source ?? null,
           repeat,
           title: '',
-          performedDate: journalToday(Intl.DateTimeFormat().resolvedOptions().timeZone),
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          performedDate: journalToday(startedZone, startedAt),
+          performedAt: startedAt.toISOString(),
+          timeZone: startedZone,
         };
         const d: JournalDraft = {
           key: cmd.operationId,
@@ -514,13 +511,41 @@ function JournalEditor({
   const doc = draft?.document,
     savedDoc = draft?.journal?.document,
     blocked = !editable;
-  const showRunEditor =
-    doc &&
-    (doc.outcome === 'in_progress' || draft?.finishRequested) &&
+  const hasRun =
+    !!doc &&
     (runOpen ||
-      !!doc?.run ||
+      !!doc.run ||
       isRunningActivity(doc.title) ||
       doc.results.some((r) => !r.removed && isRunningActivity(r.name)));
+  const showRunEditor = hasRun && (doc?.outcome === 'in_progress' || draft?.finishRequested);
+  const isRunRow = (r: JournalResult) =>
+    hasRun &&
+    r.mode === 'completion' &&
+    !r.removed &&
+    isRunCompletion(r.name) &&
+    !!draft?.journal?.snapshot.exercises.some((row) => row.id === r.id) &&
+    !r.groups.some((g) => g.reps !== null || g.weight !== null || g.confirmed) &&
+    !Object.keys(draft?.fields ?? {}).some((key) => key.startsWith(r.id + ':'));
+  const runRows = doc?.results.filter(isRunRow) ?? [];
+  const runOnly = hasRun && !doc?.results.some((r) => !r.removed && !isRunRow(r));
+  const titleMarkdown = runOnly ? draft?.journal?.snapshot.workoutMarkdown : null;
+  const runDetails = draft?.journal?.snapshot.exercises
+    .filter((row) => runRows.some((r) => r.id === row.id))
+    .map((row) => {
+      const completion = runRows.find((r) => r.id === row.id)?.completed;
+      return [
+        row.prescription,
+        row.logging?.description,
+        completion == null
+          ? ''
+          : completion
+            ? 'Previously marked complete.'
+            : 'Previously marked incomplete.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    })
+    .join('\n\n');
   const [addingStrength, setAddingStrength] = useState<string>();
   function logSuperset(original: NonNullable<Journal['snapshot']['exercises'][number]>) {
     const next = current.current?.document;
@@ -606,13 +631,25 @@ function JournalEditor({
   }
   return (
     <Page onBack={onBack} backLabel="Back" scrollKey="journal-editor">
-      <Text style={ui.eyebrow}>WORKOUT JOURNAL</Text>
-      <Text accessibilityRole="header" style={ui.title}>
-        {doc?.title ?? 'Opening workout…'}
-      </Text>
-      <Text accessibilityLiveRegion="polite" style={ui.copy}>
-        {notice}
-      </Text>
+      <View style={ui.row}>
+        <Text accessibilityRole="header" style={[ui.title, { flex: 1 }]}>
+          {doc?.title ?? 'Opening workout…'}
+        </Text>
+        {(runDetails || titleMarkdown) && doc && (
+          <ExerciseInfo name={doc.title} prescription={runDetails || titleMarkdown || ''}>
+            {titleMarkdown ? (
+              <>
+                <WorkoutMarkdown source={titleMarkdown} />
+                {!!runDetails && (
+                  <Text selectable style={ui.copy}>
+                    {runDetails}
+                  </Text>
+                )}
+              </>
+            ) : undefined}
+          </ExerciseInfo>
+        )}
+      </View>
       {!!error && <Notice error>{error}</Notice>}
       {error.includes('device') && draft && (
         <Action
@@ -639,9 +676,11 @@ function JournalEditor({
       {latest && (
         <>
           <Notice title="Saved version">
-            Revision {latest.revision} · {latest.document.outcome} · {latest.document.performedDate}
+            Revision {latest.revision} · {latest.document.outcome} ·{' '}
+            {displayJournalDate(latest.document, zone)}
             {'\n'}Notes: {latest.document.notes || 'None'}
-            {latest.document.run && `\nRun summary: ${runTotalsLabel(latest.document.run)}`}
+            {latest.document.run &&
+              `\nRun summary: ${runTotalsLabel(latest.document.run, distanceUnit)}`}
           </Notice>
           {latest.document.results.map((r) => (
             <Text key={r.id} style={ui.copy}>
@@ -715,42 +754,15 @@ function JournalEditor({
                 />
               </View>
             ))}
-          {draft.source && (
-            <Text style={ui.copy}>
-              Planned {draft.source.date} · session {draft.source.sessionIndex + 1} · accepted
-              revision {draft.source.revision}
-            </Text>
-          )}
-          <Text style={ui.copy}>
-            Saved outcome: {(savedDoc ?? doc).outcome.replace('_', ' ')} ·{' '}
-            {(savedDoc ?? doc).results.filter(resultLogged).length} activities logged ·{' '}
-            {(savedDoc ?? doc).results.filter((r) => !r.removed && !resultLogged(r)).length}{' '}
-            unlogged. Blank entries stay unlogged.
-          </Text>
-          {!editable && <Action label="Edit log" secondary onPress={() => setEditable(true)} />}
-          <View style={stacked ? { gap: 12 } : ui.row}>
-            <JournalField
-              label="Performed date (YYYY-MM-DD)"
-              value={doc.performedDate}
-              disabled={blocked}
-              onChange={(performedDate) => documentChange({ performedDate })}
-            />
-            <JournalField
-              label="Performed time zone"
-              value={doc.timeZone}
-              disabled={blocked}
-              onChange={(timeZone) => documentChange({ timeZone })}
-            />
-          </View>
-          {!draft.source && (
-            <JournalField
-              label="Workout name"
-              value={doc.title}
-              disabled={blocked}
-              onChange={(title) => documentChange({ title })}
-            />
-          )}
-          {draft.journal?.snapshot.workoutMarkdown && (
+          <JournalField
+            label="Performed date (YYYY-MM-DD)"
+            value={displayJournalDate(doc, zone)}
+            disabled={blocked}
+            onChange={(performedDate) =>
+              documentChange({ performedDate, timeZone: deviceZone(), performedAt: null })
+            }
+          />
+          {!runOnly && draft.journal?.snapshot.workoutMarkdown && (
             <View style={ui.row}>
               <Text style={ui.label}>Session details</Text>
               <ExerciseInfo name={doc.title} prescription={draft.journal.snapshot.workoutMarkdown}>
@@ -760,30 +772,44 @@ function JournalEditor({
           )}
           {showRunEditor ? (
             <JournalRun
-              run={doc.run ?? emptyRun}
+              run={doc.run ?? { ...emptyRun, unit: distanceUnit }}
               fields={draft.fields}
               stacked={stacked}
-              disabled={blocked || doc.outcome !== 'in_progress'}
+              disabled={blocked || !distanceReady || doc.outcome !== 'in_progress'}
               onChange={runChange}
-              onUnit={runUnitChange}
+              preferredUnit={distanceUnit}
+              showTitle={!runOnly}
               onClear={clearRun}
             />
           ) : doc.outcome === 'in_progress' ? (
             <Action label="Add run" secondary disabled={blocked} onPress={() => setRunOpen(true)} />
           ) : savedRun && (savedRun.distance !== null || savedRun.elapsedSeconds !== null) ? (
             <View style={{ gap: 4 }}>
-              <Text accessibilityRole="header" style={ui.section}>
-                Run summary
-              </Text>
-              <Text style={ui.copy}>{runTotalsLabel(savedRun)}</Text>
-              <Text style={ui.copy}>
-                {savedRun.recorded
-                  ? 'Reopen session to edit the run.'
-                  : 'Reopen and finish the session to record this run.'}
-              </Text>
+              {!runOnly && (
+                <Text accessibilityRole="header" style={ui.section}>
+                  Run summary
+                </Text>
+              )}
+              <Text style={ui.copy}>{runTotalsLabel(savedRun, distanceUnit)}</Text>
             </View>
           ) : null}
+          {runRows
+            .filter((r) => !!r.notes || r.completed === true)
+            .map((r) => (
+              <View key={r.id} style={{ gap: 4 }}>
+                {!!r.notes && (
+                  <JournalField
+                    label={`Notes for ${r.name}`}
+                    value={r.notes}
+                    multiline
+                    disabled={blocked}
+                    onChange={(notes) => rowChange(r.id, (row) => (row.notes = notes))}
+                  />
+                )}
+              </View>
+            ))}
           {doc.results.map((r) => {
+            if (isRunRow(r)) return null;
             const original = draft.journal?.snapshot.exercises.find((e) => e.id === r.id);
             const superset =
               original?.mode === 'completion' &&
@@ -971,6 +997,14 @@ function JournalEditor({
               </View>
             );
           })}
+          {!draft.source && (
+            <JournalField
+              label="Workout name"
+              value={doc.title}
+              disabled={blocked}
+              onChange={(title) => documentChange({ title })}
+            />
+          )}
           {adding ? (
             <>
               <JournalField
@@ -1030,10 +1064,18 @@ function JournalEditor({
             disabled={!!draft.pending || !editable || !draft.dirty}
             onPress={() => void save()}
           />
-          <Text style={ui.copy}>
-            Finish records the values shown. Clear or remove sets you didn’t do; enter one number
-            for any range.
-          </Text>
+          {!runOnly && (
+            <Text style={ui.copy}>
+              Finish records the values shown. Clear or remove sets you didn’t do; enter one number
+              for any range.
+            </Text>
+          )}
+          {!editable && <Action label="Edit log" secondary onPress={() => setEditable(true)} />}
+          {!!notice && (
+            <Text accessibilityLiveRegion="polite" style={ui.copy}>
+              {notice}
+            </Text>
+          )}
           <Action
             label={doc.outcome === 'in_progress' ? 'Finish session' : 'Reopen session'}
             secondary
@@ -1051,6 +1093,7 @@ export function JournalHistory(props: Access) {
   return <JournalHistoryAccount key={props.userId} {...props} />;
 }
 function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: Access) {
+  const zone = useJournalZone();
   const [list, setList] = useState<JournalList>({ items: [], nextOffset: null }),
     [drafts, setDrafts] = useState<JournalDraft[]>([]),
     [error, setError] = useState(''),
@@ -1144,7 +1187,7 @@ function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: 
           style={{ gap: 5, paddingVertical: 10, borderBottomWidth: 1, borderColor: colors.line }}
         >
           <Action
-            label={`Open ${j.title} · ${j.performedDate}`}
+            label={`Open ${j.title} · ${displayJournalDate(j, zone)}`}
             secondary
             onPress={() => setSelected({ journalId: j.id })}
           />

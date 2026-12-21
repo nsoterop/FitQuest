@@ -1,3 +1,6 @@
+import { useDistanceUnits } from '../account/DistanceUnitPreference';
+import { distanceTarget } from '../account/distanceUnits';
+import type { RunDistanceUnit } from '../../../../backend/src/shared/journalContract';
 import { useWeightUnits } from '../account/WeightUnitPreference';
 import { weightText } from '../account/weightUnits';
 import { isDocumentVersion } from '../../../../backend/src/shared/documentPlanContract';
@@ -18,7 +21,11 @@ const calendarDate = (date: string) =>
     timeZone: 'UTC',
   }).format(new Date(date + 'T12:00:00Z'));
 export const rangeText = (r: Range) => (r.min === r.max ? `${r.min}` : `${r.min}–${r.max}`);
-export function exerciseText(e: Exercise, names: NonNullable<TrainingPlan['activityNames']>) {
+export function exerciseText(
+  e: Exercise,
+  names: NonNullable<TrainingPlan['activityNames']>,
+  distanceUnit?: RunDistanceUnit,
+) {
   const t = e.target,
     target =
       t.kind === 'repetitions'
@@ -26,7 +33,9 @@ export function exerciseText(e: Exercise, names: NonNullable<TrainingPlan['activ
         : t.kind === 'duration'
           ? `${rangeText(t.seconds)} sec`
           : t.kind === 'distance'
-            ? `${rangeText(t.distance)} ${t.unit}`
+            ? distanceUnit
+              ? distanceTarget(rangeText(t.distance), t.unit, distanceUnit)
+              : `${rangeText(t.distance)} ${t.unit}`
             : `${rangeText(t.count)} count`;
   const convention = names[e.activityId]?.loadConvention ?? '';
   const loadScope = /per dumbbell/i.test(convention)
@@ -55,6 +64,7 @@ export function exerciseText(e: Exercise, names: NonNullable<TrainingPlan['activ
 }
 export function CompleteWeekView({ plan }: { plan: TrainingPlan }) {
   const { unit } = useWeightUnits();
+  const { unit: distanceUnit } = useDistanceUnits();
   const o = isDocumentVersion(plan.schemaVersion) ? plan.documentOverview : plan.overview;
   if (!o) return null;
   return (
@@ -103,7 +113,10 @@ export function CompleteWeekView({ plan }: { plan: TrainingPlan }) {
                       </Text>
                       {b.exercises.map((e, k) => (
                         <Text key={k} style={styles.copy}>
-                          {weightText(exerciseText(e, plan.activityNames ?? {}), unit)}
+                          {weightText(
+                            exerciseText(e, plan.activityNames ?? {}, distanceUnit),
+                            unit,
+                          )}
                         </Text>
                       ))}
                       {b.recovery && (
@@ -115,7 +128,11 @@ export function CompleteWeekView({ plan }: { plan: TrainingPlan }) {
                           {[
                             b.recovery.activity
                               ? weightText(
-                                  exerciseText(b.recovery.activity, plan.activityNames ?? {}),
+                                  exerciseText(
+                                    b.recovery.activity,
+                                    plan.activityNames ?? {},
+                                    distanceUnit,
+                                  ),
                                   unit,
                                 )
                               : null,

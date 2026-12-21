@@ -30,14 +30,18 @@ function preference<T>(action: () => Promise<T>) {
   preferenceQueue = next.catch(() => {});
   return next;
 }
-export const weightPreferenceCache = {
-  read: (id: string) => preference(() => SecureStore.getItemAsync('weight-preferences.' + id)),
-  write: (id: string, value: string) =>
-    preference(async () => {
-      if (erased.has(id)) return;
-      await SecureStore.setItemAsync('weight-preferences.' + id, value, {
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
-    }),
-  clear: (id: string) => preference(() => SecureStore.deleteItemAsync('weight-preferences.' + id)),
-};
+function preferenceCache(prefix: string) {
+  return {
+    read: (id: string) => preference(() => SecureStore.getItemAsync(prefix + id)),
+    write: (id: string, value: string) =>
+      preference(async () => {
+        if (erased.has(id)) return;
+        await SecureStore.setItemAsync(prefix + id, value, {
+          keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+        });
+      }),
+    clear: (id: string) => preference(() => SecureStore.deleteItemAsync(prefix + id)),
+  };
+}
+export const weightPreferenceCache = preferenceCache('weight-preferences.');
+export const distancePreferenceCache = preferenceCache('distance-preferences.');

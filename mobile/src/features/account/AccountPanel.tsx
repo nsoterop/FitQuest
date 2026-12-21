@@ -1,5 +1,5 @@
 import { AccountDataGate } from './AccountDataGate';
-import { WeightUnitsProvider } from './WeightUnitPreference';
+import { AccountUnitPreferences } from './DistanceUnitPreference';
 import { JournalHistory } from '../journal/JournalScreen';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Keyboard, Linking, Pressable, Text, TextInput, View } from 'react-native';
@@ -343,7 +343,7 @@ export function AccountPanel() {
         }}
       >
         {(scope) => (
-          <WeightUnitsProvider
+          <AccountUnitPreferences
             key={scope.id}
             userId={scope.id}
             accessToken={scope.accessToken}
@@ -391,7 +391,7 @@ export function AccountPanel() {
                 )}
               </View>
             )}
-          </WeightUnitsProvider>
+          </AccountUnitPreferences>
         )}
       </AccountDataGate>
     );

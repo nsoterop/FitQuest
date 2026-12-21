@@ -37,6 +37,7 @@ export type JournalDocument = {
   version: 1 | 2;
   title: string;
   performedDate: string;
+  performedAt?: string | null;
   timeZone: string;
   outcome: 'in_progress' | 'completed' | 'partial' | 'skipped' | 'finished';
   results: JournalResult[];
@@ -74,6 +75,7 @@ export type JournalList = {
     revision: number;
     title: string;
     performedDate: string;
+    performedAt?: string | null;
     outcome: JournalDocument['outcome'];
     updatedAt: string;
   }[];
@@ -146,6 +148,7 @@ export type JournalCommand =
       repeat: boolean;
       title: string;
       performedDate: string;
+      performedAt?: string;
       timeZone: string;
     }
   | {
@@ -210,6 +213,17 @@ export function validJournalSource(v: unknown): v is JournalSource {
     s.sessionIndex < 12
   );
 }
+function validPerformedAt(value: unknown, date: string, zone: string) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value))
+    return false;
+  const instant = new Date(value);
+  return (
+    Number.isFinite(instant.getTime()) &&
+    instant.toISOString() === value &&
+    foodToday(zone, instant) === date
+  );
+}
+
 export function validJournalDocument(v: unknown): v is JournalDocument {
   const d = v as JournalDocument;
   const hasRun = !!d && Object.hasOwn(d, 'run');
@@ -223,12 +237,14 @@ export function validJournalDocument(v: unknown): v is JournalDocument {
       'results',
       'notes',
       ...(hasRun ? ['run'] : []),
+      ...(d && Object.hasOwn(d, 'performedAt') ? ['performedAt'] : []),
     ]) ||
     ![1, 2].includes(d.version) ||
     (hasRun && (d.version !== 2 || (d.run !== null && !validRunSummary(d.run)))) ||
     !text(d.title, 160) ||
     !foodDate(d.performedDate) ||
     !journalZone(d.timeZone) ||
+    (d.performedAt != null && !validPerformedAt(d.performedAt, d.performedDate, d.timeZone)) ||
     ![
       'in_progress',
       'completed',
@@ -299,12 +315,14 @@ export function validJournalCommand(v: unknown): v is JournalCommand {
         'title',
         'performedDate',
         'timeZone',
+        ...(Object.hasOwn(c, 'performedAt') ? ['performedAt'] : []),
       ]) &&
       (c.source === null || validJournalSource(c.source)) &&
       typeof c.repeat === 'boolean' &&
       text(c.title, 160, true) &&
       foodDate(c.performedDate) &&
-      journalZone(c.timeZone)
+      journalZone(c.timeZone) &&
+      (c.performedAt === undefined || validPerformedAt(c.performedAt, c.performedDate, c.timeZone))
     );
   return (
     c.kind === 'save' &&
@@ -366,3 +384,22 @@ export const resultLogged = (r: JournalResult) =>
           g.confirmed !== false &&
           (g.sets !== null || g.reps !== null || (r.mode === 'weighted_reps' && g.weight !== null)),
       ));
+
+export const isRunningActivity = (name: string) =>
+  /\b(?:run|running|runs|jog|jogs|jogging|strides)\b/i.test(name);
+
+export function isRunCompletion(name: string) {
+  const label = name.trim();
+  if (
+    /\b(?:mobility|strength|lift(?:ing)?|stretch(?:ing)?|planks?|squats?|push[ -]?ups?|core|exercises?|balance|circuits?|swim(?:ming)?|cycl(?:ing|e)|bike|rowing|farmer|lateral|band|loaded)\b/i.test(
+      label,
+    )
+  )
+    return false;
+  return (
+    isRunningActivity(label) ||
+    /^(?:(?:easy|recovery|interval|warm[ -]?up|cool[ -]?down) )?walk(?:ing)?(?: (?:intervals?|recovery|breaks?|warm[ -]?up|cool[ -]?down))?$/i.test(
+      label,
+    )
+  );
+}

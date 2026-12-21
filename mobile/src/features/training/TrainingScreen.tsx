@@ -1,3 +1,4 @@
+import { useDistanceUnits } from '../account/DistanceUnitPreference';
 import { NextWeek } from '../weekly-planning/NextWeek';
 import { LoadingProgress } from '../../components/LoadingProgress';
 import { hasHistoryConsent } from '../../../../backend/src/shared/progressConsent';
@@ -90,6 +91,7 @@ function AccountTrainingScreen({
     [error, setError] = useState(''),
     [selected, setSelected] = useState(initialPlanId ?? ''),
     [feedback, setFeedback] = useState('');
+  const { unit: distanceUnit } = useDistanceUnits();
   const alive = useRef(true),
     pending = useRef<AbortController | null>(null),
     quietRequest = useRef<AbortController | null>(null),
@@ -452,7 +454,7 @@ function AccountTrainingScreen({
               },
               s,
             )}
-            {sessionRows(s, d.activities).map((row, j, rows) => (
+            {sessionRows(s, d.activities, distanceUnit).map((row, j, rows) => (
               <View key={j} style={styles.exercise}>
                 {(j === 0 || rows[j - 1]?.phase !== row.phase) && row.phase !== 'main' && (
                   <Text style={styles.small}>

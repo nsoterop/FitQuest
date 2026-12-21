@@ -13,7 +13,7 @@ import {
   supersetComponentName,
   supersetResultId,
 } from '../../shared/strengthSuperset.js';
-import { resultLogged } from '../../shared/journalContract.js';
+import { isRunCompletion, resultLogged } from '../../shared/journalContract.js';
 type ProgressJournalRow = {
   id: string;
   revision: number;
@@ -78,6 +78,7 @@ function prescribedLoad(s: JournalSnapshot, id: string, name: string) {
 function projectJournalRecord(r: ProgressJournalRow) {
   const d = r.document as JournalDocument,
     s = r.snapshot as JournalSnapshot;
+  const recordedRun = d.run?.recorded && ['finished', 'completed', 'partial'].includes(d.outcome);
   return {
     actual: {
       title: d.title,
@@ -85,12 +86,12 @@ function projectJournalRecord(r: ProgressJournalRow) {
       timeZone: d.timeZone,
       outcome: d.outcome,
       notes: d.notes,
-      ...(d.run?.recorded && ['finished', 'completed', 'partial'].includes(d.outcome)
+      ...(recordedRun
         ? {
             run: {
-              distance: d.run.distance,
-              unit: d.run.unit,
-              elapsedSeconds: d.run.elapsedSeconds,
+              distance: d.run!.distance,
+              unit: d.run!.unit,
+              elapsedSeconds: d.run!.elapsedSeconds,
             },
           }
         : {}),
@@ -101,7 +102,17 @@ function projectJournalRecord(r: ProgressJournalRow) {
           mode: x.mode,
           completed: x.mode === 'completion' ? x.completed : null,
           ...(d.version === 2
-            ? { notes: x.notes ?? '', loggingState: resultLogged(x) ? 'recorded' : 'unlogged' }
+            ? {
+                notes: x.notes ?? '',
+                loggingState: resultLogged(x)
+                  ? 'recorded'
+                  : recordedRun &&
+                      x.mode === 'completion' &&
+                      x.completed === null &&
+                      s.exercises.some((e) => e.id === x.id && isRunCompletion(e.name))
+                    ? 'session_run_total_only'
+                    : 'unlogged',
+              }
             : {}),
           ...(x.mode === 'weighted_reps'
             ? { prescribedLoad: prescribedLoad(s, x.id, x.name) }
