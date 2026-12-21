@@ -529,8 +529,22 @@ function JournalEditor({
   const runRows = doc?.results.filter(isRunRow) ?? [];
   const runOnly = hasRun && !doc?.results.some((r) => !r.removed && !isRunRow(r));
   const titleMarkdown = runOnly ? draft?.journal?.snapshot.workoutMarkdown : null;
-  const runDetails = draft?.journal?.snapshot.exercises
-    .filter((row) => runRows.some((r) => r.id === row.id))
+  const journal = draft?.journal;
+  const plannedRunRows =
+    journal?.snapshot.exercises.filter((row) => runRows.some((r) => r.id === row.id)) ?? [];
+  const runTargets =
+    journal &&
+    plannedRunRows.map((row) => (
+      <ExercisePrescription
+        key={row.id}
+        prescription={row.prescription}
+        hint={loggingFor(journal, row.id)}
+        runTarget={{
+          name: !runOnly || plannedRunRows.length > 1 ? exerciseDisplayName(row.name) : undefined,
+        }}
+      />
+    ));
+  const runDetails = plannedRunRows
     .map((row) => {
       const completion = runRows.find((r) => r.id === row.id)?.completed;
       return [
@@ -650,6 +664,7 @@ function JournalEditor({
           </ExerciseInfo>
         )}
       </View>
+      {runOnly && runTargets}
       {!!error && <Notice error>{error}</Notice>}
       {error.includes('device') && draft && (
         <Action
@@ -779,18 +794,24 @@ function JournalEditor({
               onChange={runChange}
               preferredUnit={distanceUnit}
               showTitle={!runOnly}
+              targets={!runOnly && runTargets}
               onClear={clearRun}
             />
           ) : doc.outcome === 'in_progress' ? (
             <Action label="Add run" secondary disabled={blocked} onPress={() => setRunOpen(true)} />
-          ) : savedRun && (savedRun.distance !== null || savedRun.elapsedSeconds !== null) ? (
+          ) : hasRun &&
+            (plannedRunRows.length > 0 ||
+              (savedRun && (savedRun.distance !== null || savedRun.elapsedSeconds !== null))) ? (
             <View style={{ gap: 4 }}>
               {!runOnly && (
                 <Text accessibilityRole="header" style={ui.section}>
                   Run summary
                 </Text>
               )}
-              <Text style={ui.copy}>{runTotalsLabel(savedRun, distanceUnit)}</Text>
+              {!runOnly && runTargets}
+              {savedRun && (savedRun.distance !== null || savedRun.elapsedSeconds !== null) && (
+                <Text style={ui.copy}>{runTotalsLabel(savedRun, distanceUnit)}</Text>
+              )}
             </View>
           ) : null}
           {runRows

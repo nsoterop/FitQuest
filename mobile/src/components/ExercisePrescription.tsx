@@ -3,8 +3,10 @@ import type { ExerciseLogging } from '../../../backend/src/shared/exerciseLoggin
 import { useDistanceUnits } from '../features/account/DistanceUnitPreference';
 import { useWeightUnits } from '../features/account/WeightUnitPreference';
 import { weightLabel, weightNumber } from '../features/account/weightUnits';
-import { prescriptionDose } from './prescriptionDose';
-import { colors } from './Design';
+import { prescriptionDose, runWalkIntervalDose } from './prescriptionDose';
+import { colors, ui } from './Design';
+
+const summaryStyle = { fontSize: 13, lineHeight: 19, color: colors.muted };
 function recommendation(
   hint: ExerciseLogging,
   unit: 'lb' | 'kg',
@@ -44,9 +46,11 @@ function recommendation(
 export function ExercisePrescription({
   prescription,
   hint,
+  runTarget,
 }: {
   prescription?: string;
   hint: ExerciseLogging;
+  runTarget?: { name?: string };
 }) {
   const { unit } = useWeightUnits();
   const { unit: distanceUnit } = useDistanceUnits();
@@ -54,11 +58,21 @@ export function ExercisePrescription({
   const measured = compact.measured
     ? `${!compact.explicitCount && (hint.setCount ?? 0) > 1 ? `${hint.setCount} × ` : ''}${compact.text}`
     : '';
+  if (runTarget) {
+    const target = runWalkIntervalDose(prescription ?? '', distanceUnit) || measured;
+    if (!target) return null;
+    return (
+      <>
+        {runTarget.name && <Text style={ui.label}>{runTarget.name}</Text>}
+        <Text style={summaryStyle}>Target · {target}</Text>
+      </>
+    );
+  }
   const explicitDose = measured || (hint.reps ? '' : compact.text);
   const summary =
     recommendation(hint, unit, compact.repSide, explicitDose) ||
     (prescription ? 'See exercise details' : 'No target set');
-  return <Text style={{ fontSize: 13, lineHeight: 19, color: colors.muted }}>{summary}</Text>;
+  return <Text style={summaryStyle}>{summary}</Text>;
 }
 
 // Preserve actual activity durations. Remove only explicit elapsed-clock labels.

@@ -84,3 +84,17 @@ export function prescriptionDose(prescription: string, distanceUnit: RunDistance
     explicitCount: !!repeats,
   };
 }
+
+export function runWalkIntervalDose(prescription: string, distanceUnit: RunDistanceUnit) {
+  const work = prescription.trim().replace(clockLabel, '');
+  const repeats = work.match(count);
+  if (!repeats || Number(repeats[1]) === 0) return '';
+  const pair = work
+    .slice(repeats[0].length)
+    .match(/^(run|jog) (.+?)(?:[,;]\s*(?:then\s+)?|\s+(?:then|and)\s+)walk (.+)$/i);
+  if (!pair) return '';
+  const run = prescriptionDose(`${pair[1]} ${pair[2]}`, distanceUnit);
+  const walk = prescriptionDose(`walk ${pair[3]}`, distanceUnit);
+  if (!run.measured || !walk.measured) return '';
+  return `${repeats[1]} × (${run.text} ${pair[1]!.toLowerCase()} + ${walk.text} walk)`;
+}

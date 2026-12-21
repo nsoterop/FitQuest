@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import { Action, ui } from '../../components/Design';
 import type { RunDistanceUnit, RunSummary } from '../../../../backend/src/shared/journalContract';
@@ -12,6 +13,7 @@ export function JournalRun({
   onChange,
   preferredUnit,
   showTitle = true,
+  targets,
   onClear,
 }: {
   run: RunSummary;
@@ -20,6 +22,7 @@ export function JournalRun({
   disabled: boolean;
   preferredUnit: RunDistanceUnit;
   showTitle?: boolean;
+  targets?: ReactNode;
   onChange: (field: RunField, value: string, unit?: RunDistanceUnit) => void;
   onClear: () => void;
 }) {
@@ -32,6 +35,7 @@ export function JournalRun({
           Run summary
         </Text>
       )}
+      {targets}
       <JournalField
         label={
           projection.run.unit === 'mi' ? 'Run distance in miles' : 'Run distance in kilometers'

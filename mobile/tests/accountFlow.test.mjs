@@ -6252,6 +6252,7 @@ test('run-only journal uses Account distance units, keeps the date and stored ru
   assert.equal(date.props.value, '2026-10-05');
   assert.equal(input(screen, 'Run distance in kilometers').props.value, '3.219');
   assert.match(renderedTrainingText(screen), /Average pace 6:13 \/km/);
+  assert.match(renderedTrainingText(screen), /Easy run\nⓘ\nTarget · 3\.219 km\nPerformed date/);
   assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Completed Easy run' }).length, 0);
   assert.doesNotMatch(
     renderedTrainingText(screen),
@@ -6277,6 +6278,14 @@ test('run-only journal uses Account distance units, keeps the date and stored ru
   assert.equal(server.current.document.results[0].completed, false);
   assert.equal(server.current.document.performedAt, j.document.performedAt);
   assert.match(renderedTrainingText(screen), /3\.219 km · 21:00 · 6:31 \/km/);
+  assert.match(renderedTrainingText(screen), /Target · 3\.219 km/);
+  await act(async () => {
+    press(screen, 'Reopen session');
+    await flush();
+    await flush();
+  });
+  assert.match(renderedTrainingText(screen), /Target · 3\.219 km/);
+  assert.equal(input(screen, 'Run distance in kilometers').props.value, '3.219');
 });
 
 test('workout history localizes UTC instants while keeping manually selected days stable', async (t) => {
@@ -6340,13 +6349,41 @@ test('mixed run journal keeps strength, band walks and manually added activity c
   j.document.results[2].name = j.snapshot.exercises[2].name = 'Lateral band walks';
   const run = { ...j.document.results[2], id: randomUUID(), name: 'Walk/jog intervals' };
   j.document.results.push(run);
-  j.snapshot.exercises.push({ ...j.snapshot.exercises[2], id: run.id, name: run.name });
-  journalServer(j);
+  j.snapshot.exercises.push({
+    ...j.snapshot.exercises[2],
+    id: run.id,
+    name: run.name,
+    prescription: '6 rounds: run 2 minutes, walk 1 minute.',
+  });
+  const cooldown = { ...run, id: randomUUID(), name: 'Cool-down jog' };
+  j.document.results.push(cooldown);
+  j.snapshot.exercises.push({
+    ...j.snapshot.exercises[2],
+    id: cooldown.id,
+    name: cooldown.name,
+    prescription: 'Jog easy for 8 minutes.',
+  });
+  const untimed = { ...run, id: randomUUID(), name: 'Recovery jog' };
+  j.document.results.push(untimed);
+  j.snapshot.exercises.push({
+    ...j.snapshot.exercises[2],
+    id: untimed.id,
+    name: untimed.name,
+    prescription: 'Jog very gently until breathing settles.',
+  });
+  const server = journalServer(j);
   const screen = await mountJournal(j);
   t.after(async () => act(async () => screen.unmount()));
-  assert.ok(input(screen, 'Run distance in miles'));
+  assert.equal(input(screen, 'Run distance in miles').props.value, '');
+  assert.match(
+    renderedTrainingText(screen),
+    /Run summary\nWalk\/jog intervals\nTarget · 6 × \(2 min run \+ 1 min walk\)\nCool-down jog\nTarget · 8 min\nDistance/,
+  );
+  assert.equal(server.commands.length, 0);
   assert.ok(input(screen, 'Dumbbell squat · set 1 · Weight (lb)'));
   assert.ok(input(screen, 'Completed Lateral band walks'));
+  assert.doesNotMatch(renderedTrainingText(screen), /Recovery jog|Jog very gently/);
+  assert.match(await exerciseInfoText(screen, j.document.title), /Jog very gently/);
   assert.equal(
     screen.root.findAllByProps({ accessibilityLabel: 'Completed Walk/jog intervals' }).length,
     0,
@@ -6355,6 +6392,7 @@ test('mixed run journal keeps strength, band walks and manually added activity c
   await journalEdit(screen, 'Activity name', 'Run');
   await act(async () => press(screen, 'Add named activity'));
   assert.ok(input(screen, 'Options for Run'));
+  assert.equal(renderedTrainingText(screen).match(/Target ·/g).length, 2);
 });
 
 test('workout and journal cards summarize explicit objective doses and preserve full prescriptions in info', async (t) => {
@@ -6392,6 +6430,7 @@ test('workout and journal cards summarize explicit objective doses and preserve 
       exercise: 'Run / walk intervals',
       prescription: '6 rounds: run 200 m at RPE 7, then walk 100 m for recovery.',
       expected: '6 × 200 m',
+      runTarget: '6 × (200 m run + 100 m walk)',
     },
     {
       exercise: 'Loaded carry',
@@ -6460,7 +6499,10 @@ test('workout and journal cards summarize explicit objective doses and preserve 
       expected: '1 hr 10 min',
     },
   ];
-  const rows = examples.map(({ expected, ...row }) => ({ loggingMode: 'completion', ...row }));
+  const rows = examples.map(({ expected, runTarget, ...row }) => ({
+    loggingMode: 'completion',
+    ...row,
+  }));
   let workout;
   await act(async () => {
     workout = TestRenderer.create(
@@ -6496,18 +6538,15 @@ test('workout and journal cards summarize explicit objective doses and preserve 
   ]);
   for (const screen of [workout, journal]) {
     const visible = renderedTrainingText(screen);
-    for (const { exercise, prescription, expected } of examples) {
+    for (const { exercise, prescription, expected, runTarget } of examples) {
       const cardLines = visible.split('\n');
       const start = cardLines.indexOf(exercise);
-      if (screen === journal && runNames.has(exercise)) {
-        assert.equal(start, -1, exercise);
-      } else {
-        assert(start >= 0, exercise);
-        assert(
-          cardLines.slice(start + 1, start + 5).includes(expected),
-          `${exercise}: ${expected}`,
-        );
-      }
+      const dose =
+        screen === journal && runNames.has(exercise)
+          ? `Target · ${runTarget ?? expected}`
+          : expected;
+      assert(start >= 0, exercise);
+      assert(cardLines.slice(start + 1, start + 5).includes(dose), `${exercise}: ${dose}`);
       if (prescription !== expected) assert(!visible.includes(prescription));
     }
     for (const scenario of [examples[2], examples[8]]) {
