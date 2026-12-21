@@ -3,11 +3,13 @@ import { openCoachingWeek } from './coachingWeekFlow';
 import { TrainingError, trainingRequest, type TrainingState } from '../training/trainingApi';
 import { accountRequestHeaders } from '../account/accountRequestHeaders.ts';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Keyboard, Text, TextInput, View } from 'react-native';
+import { AppState, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { Action, Notice, Page, colors, ui } from '../../components/Design';
 import {
   coachingConsentVersion,
   coachingDisclosure,
+  coachingPreviewLimits,
+  compactCoachingPreview,
   type CoachingCommand,
   type CoachingExtras,
   type CoachingView,
@@ -88,6 +90,74 @@ async function request(path: string, token: string, signal: AbortSignal, body?: 
   return draft;
 }
 
+function savedPlanExcerpt(text: string) {
+  const { summaryLength, scheduleLines, scheduleLength } = coachingPreviewLimits;
+  const short = (line: string, max: number) =>
+    line.length > max
+      ? line
+          .slice(0, max - 1)
+          .replace(/\s+\S*$/, '')
+          .trimEnd() + '…'
+      : line;
+  const plain = (line: string) =>
+    line
+      .replace(/^[\s#>*|–•-]+/, '')
+      .replace(/[*_`]/g, '')
+      .trim();
+  const lines = text.split(/\r?\n/).map(plain).filter(Boolean);
+  const day =
+    /^(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|day [1-7])(?:\s|:|[–—-]|$)/i;
+  const schedule = lines
+    .filter((line) => day.test(line))
+    .slice(0, scheduleLines)
+    .map((line) => short(line.replace(/\|\s*$/, '').replace(/\s*\|\s*/g, ' · '), scheduleLength));
+  const first = lines[0];
+  return {
+    summary: first && !day.test(first) ? [short(first, summaryLength)] : [],
+    schedule,
+  };
+}
+
+function CoachingPlanMessage({
+  source,
+  preview,
+  expanded,
+  toggle,
+}: {
+  source: string;
+  preview: ReturnType<typeof compactCoachingPreview>;
+  expanded: boolean;
+  toggle: () => void;
+}) {
+  const { summary, schedule } = preview ?? savedPlanExcerpt(source);
+  return (
+    <View style={{ gap: 6 }}>
+      {summary.length > 0 && <Text style={ui.copy}>{summary.join(' ')}</Text>}
+      {schedule.length > 0 && (
+        <View style={{ gap: 3 }}>
+          {schedule.map((row, i) => (
+            <Text key={i} style={ui.label}>
+              {row}
+            </Text>
+          ))}
+        </View>
+      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={expanded ? 'Hide full plan' : 'View full plan'}
+        onPress={toggle}
+        style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}
+      >
+        <Text style={[ui.label, { color: colors.action }]}>
+          {expanded ? 'Hide full plan' : 'View full plan'}
+        </Text>
+      </Pressable>
+      {expanded && <WorkoutMarkdown source={source} coaching />}
+    </View>
+  );
+}
+
 export function CoachingScreen(props: Props) {
   const { userId } = props;
   const callbacks = useRef(props);
@@ -98,6 +168,7 @@ export function CoachingScreen(props: Props) {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
+  const [expandedPlan, setExpandedPlan] = useState<{ index: number; messageCount: number }>();
   const [showWeekText, setShowWeekText] = useState(false);
   const [notice, setNotice] = useState('');
   const [extras, setExtras] = useState<CoachingExtras>();
@@ -361,29 +432,54 @@ export function CoachingScreen(props: Props) {
             {!ready && !busy && (
               <Action label="Check saved conversation" onPress={() => void refresh()} />
             )}
-            {messages.map((message, index) => (
-              <View
-                key={index}
-                ref={index === latestReply && !busy ? reply : undefined}
-                collapsable={false}
-                onLayout={index === latestReply && !busy ? () => reveal() : undefined}
-                style={{
-                  alignSelf: message.role === 'user' ? 'flex-end' : 'flex-start',
-                  maxWidth: message.role === 'user' ? '88%' : '100%',
-                  borderRadius: 14,
-                  padding: 12,
-                  gap: 4,
-                  backgroundColor: message.role === 'user' ? colors.actionWash : colors.canvas,
-                }}
-              >
-                <Text style={ui.label}>{message.role === 'user' ? 'You' : 'Coach'}</Text>
-                {message.role === 'user' ? (
-                  paragraph(message.content)
-                ) : (
-                  <WorkoutMarkdown source={message.content} coaching />
-                )}
-              </View>
-            ))}
+            {messages.map((message, index) => {
+              const latestPlan = index === latestReply && proposal === message.content;
+              const legacyPlan =
+                index !== latestReply &&
+                message.role === 'assistant' &&
+                message.replyKind === undefined &&
+                !/[?？]/.test(message.content) &&
+                savedPlanExcerpt(message.content).schedule.length > 0;
+              const expanded =
+                expandedPlan?.index === index && expandedPlan?.messageCount === messages.length;
+              return (
+                <View
+                  key={index}
+                  ref={index === latestReply && !busy ? reply : undefined}
+                  collapsable={false}
+                  onLayout={index === latestReply && !busy ? () => reveal() : undefined}
+                  style={{
+                    alignSelf: message.role === 'user' ? 'flex-end' : 'flex-start',
+                    maxWidth: message.role === 'user' ? '88%' : '100%',
+                    borderRadius: 14,
+                    padding: 12,
+                    gap: 4,
+                    backgroundColor: message.role === 'user' ? colors.actionWash : colors.canvas,
+                  }}
+                >
+                  <Text style={ui.label}>{message.role === 'user' ? 'You' : 'Coach'}</Text>
+                  {message.role === 'user' ? (
+                    paragraph(message.content)
+                  ) : latestPlan ||
+                    legacyPlan ||
+                    message.replyKind === 'proposal' ||
+                    !!message.planPreview ? (
+                    <CoachingPlanMessage
+                      source={message.content}
+                      preview={compactCoachingPreview(message.planPreview)}
+                      expanded={expanded}
+                      toggle={() =>
+                        setExpandedPlan(
+                          expanded ? undefined : { index, messageCount: messages.length },
+                        )
+                      }
+                    />
+                  ) : (
+                    <WorkoutMarkdown source={message.content} coaching />
+                  )}
+                </View>
+              );
+            })}
             {sending && (
               <View
                 style={{
@@ -417,9 +513,7 @@ export function CoachingScreen(props: Props) {
                       ? paragraph(
                           'One metered OpenAI request prepares your saved workouts for tracking.',
                         )
-                      : paragraph(
-                          'Two metered OpenAI requests create your workouts and prepare them for tracking.',
-                        )}
+                      : paragraph('Uses two metered OpenAI requests.')}
                 {canCreate && (
                   <Action
                     label={

@@ -9419,7 +9419,20 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   const prompt = 'Run three days and lift twice.';
   const question = 'How much time do you have for lifting?';
   const followUp = 'Keep lifting under 30 minutes.';
-  const revised = 'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday.';
+  const revised =
+    'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday. Keep the Saturday effort conversational even on hills.';
+  const preview = {
+    summary: ['Easy runs build endurance.', 'Short strength work supports steady running.'],
+    schedule: [
+      'Mon: Easy run + drills',
+      'Tue: Lift',
+      'Wed: Easy run',
+      'Thu: Lift',
+      'Fri: Rest',
+      'Sat: Long run',
+      'Sun: Rest',
+    ],
+  };
   const response = (value) => ({ ok: true, status: 200, json: async () => structuredClone(value) });
   globalThis.fetch = async (url, options) => {
     const path = new URL(url).pathname;
@@ -9448,7 +9461,9 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
         draft.proposedPlan = draft.messages.length ? revised : null;
         draft.messages.push(
           { role: 'user', content: command.text },
-          { role: 'assistant', content: draft.proposedPlan ?? question },
+          draft.proposedPlan
+            ? { role: 'assistant', content: revised, replyKind: 'proposal', planPreview: preview }
+            : { role: 'assistant', content: question, replyKind: 'clarification' },
         );
       } else if (command.kind === 'week') {
         assert.equal(command.start, '2026-10-05');
@@ -9532,7 +9547,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   const thread = screen.root
     .findAllByType('Text')
     .flatMap((node) => (typeof node.props.children === 'string' ? [node.props.children] : []));
-  const expectedTurns = [prompt, question, followUp, revised];
+  const expectedTurns = [prompt, question, followUp, preview.summary.join(' ')];
   assert.deepEqual(
     thread.filter((value) => expectedTurns.includes(value)),
     expectedTurns,
@@ -9543,7 +9558,17 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
       .filter((node) => node.props.accessibilityLabel === 'Create week').length,
     1,
   );
-  assert.match(text(screen), /Two metered OpenAI requests/);
+  assert.match(text(screen), /Uses two metered OpenAI requests/);
+  for (const row of preview.schedule) assert.ok(thread.includes(row));
+  assert.doesNotMatch(text(screen), /Saturday effort conversational/);
+  assert.equal(input(screen, 'View full plan').props.accessibilityState.expanded, false);
+  await act(async () => press(screen, 'View full plan'));
+  assert.match(text(screen), /Saturday effort conversational/);
+  assert.equal(input(screen, 'Hide full plan').props.accessibilityState.expanded, true);
+  await act(async () => press(screen, 'Hide full plan'));
+  assert.doesNotMatch(text(screen), /Saturday effort conversational/);
+  assert.equal(draft.proposedPlan, revised);
+  assert.deepEqual(writes, ['consent', 'send', 'send']);
   assert.doesNotMatch(text(screen), /Choose a week|Use this plan|Format week for tracking/);
   await act(async () => press(screen, 'Coaching options'));
   await act(async () => press(screen, 'Include both within time limit'));
@@ -9563,6 +9588,58 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   );
   await act(async () => press(screen, 'Session 1 on 2026-10-05'));
   assert.ok(screen.root.findAllByType('Text').some((node) => node.props.children === session.goal));
+});
+
+test('older coaching proposals give faithful excerpts while saved clarification remains fully readable', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { CoachingScreen } = await import('../src/features/coaching/CoachingScreen.tsx');
+  const draft = draftForCoaching();
+  const legacyPlan = [
+    '# Weekly outline',
+    '| Day | Session |',
+    '| --- | --- |',
+    '| Mon | Easy run |',
+    '| Tue | Rest |',
+    'An optional detail about the original Saturday route.',
+  ].join('\n');
+  const clarification = [
+    'Monday: confirm what equipment you can use.',
+    'Tuesday: tell me if you want strength or an easier run.',
+    'Clarification ends here without a question mark.',
+  ].join('\n');
+  draft.messages = [
+    { role: 'user', content: 'Plan a running week.' },
+    { role: 'assistant', content: legacyPlan },
+    { role: 'user', content: 'My weekdays changed.' },
+    { role: 'assistant', content: clarification },
+  ];
+  let reads = 0;
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(options.method, 'GET');
+    reads++;
+    return coachingReply(draft);
+  };
+  let screen;
+  await act(async () => {
+    screen = TestRenderer.create(
+      React.createElement(CoachingScreen, {
+        userId: 'legacy-coaching-preview',
+        accessToken: async () => 'synthetic-token',
+        onReview: () => {},
+      }),
+    );
+    await flush();
+  });
+  t.after(async () => act(async () => screen.unmount()));
+  assert.match(text(screen), /Mon · Easy run/);
+  assert.match(text(screen), /Clarification ends here without a question mark/);
+  assert.doesNotMatch(text(screen), /optional detail about the original Saturday route/);
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Create week' }).length, 0);
+  await act(async () => press(screen, 'View full plan'));
+  assert.match(text(screen), /optional detail about the original Saturday route/);
+  await act(async () => press(screen, 'Hide full plan'));
+  assert.doesNotMatch(text(screen), /optional detail about the original Saturday route/);
+  assert.equal(reads, 1);
 });
 
 test('leaving while first consent is in flight preserves the typed prompt and never sends it on return', async (t) => {
