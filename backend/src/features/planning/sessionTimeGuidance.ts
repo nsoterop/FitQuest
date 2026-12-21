@@ -15,4 +15,4 @@ export const sessionTimeGuidance =
   mainWorkoutScope +
   ' ' +
   workoutDurationGuidance +
-  ' Keep sessions focused. If time is tight, reduce sets or accessories first. Skip default walks, unrelated mobility and finishers unless they serve the main workout or were explicitly requested. Keep requested activities and key training priorities. Use a realistic duration and concise prescriptions.';
+  ' Keep sessions focused. If time is tight, reduce sets or accessories first. Skip default walks, unrelated mobility and finishers unless they serve the main workout or were explicitly requested. Keep requested activities and key training priorities. Give a realistic total session duration and concise exercise prescriptions. Omit individual exercise clock slots such as 10–20 min. Keep real activity durations and rests. For strength supersets, write each exercise separately with its own dose and indicate the grouping with labels like A1 and A2, using a different letter for each superset. Omit suggested weight unless the athlete supplied a baseline or a comparable logged load is available.';

@@ -4955,7 +4955,13 @@ test('nutrition manual entry preserves unknowns, saves once and past-day trends 
   };
   const screen = await mountFood();
   t.after(async () => act(async () => screen.unmount()));
-  assert.match(text(screen), /No food logged/);
+  assert.match(text(screen), /Calories Logged/);
+  assert.equal(input(screen, 'Change diary date').props.accessibilityValue.text, '2026-10-04');
+  await act(async () => press(screen, 'Change diary date'));
+  assert.equal(input(screen, '2026-10-05').props.disabled, true);
+  assert.equal(input(screen, 'Today, 2026-10-04').props.accessibilityState.selected, true);
+  await act(async () => press(screen, 'Change diary date'));
+  assert.doesNotMatch(text(screen), /Diary date ·|Today · partial logged intake|No food logged/);
   await act(async () => press(screen, 'Add manually'));
   for (const [label, value] of [
     ['Meal name', 'Synthetic lunch'],
@@ -4980,7 +4986,6 @@ test('nutrition manual entry preserves unknowns, saves once and past-day trends 
   assert.equal(interpretations, 0);
   assert.equal(state.entries[0].document.items[0].nutrients.carbs.value, null);
   assert.match(text(screen), /420.3|420\.3/);
-  assert.match(text(screen), /known subtotal/);
   assert.match(text(screen), /Fiber: 3\.5 g/);
   assert.match(text(screen), /Total sugar: 0 g/);
   await act(async () => press(screen, 'Open Synthetic lunch'));
@@ -4996,8 +5001,9 @@ test('nutrition manual entry preserves unknowns, saves once and past-day trends 
     await flush();
   });
   assert.match(text(screen), /2026-10-05/);
+  await act(async () => press(screen, 'Change diary date'));
   await act(async () => {
-    press(screen, 'Previous day');
+    press(screen, '2026-10-04');
     await flush();
     await flush();
   });
@@ -5130,7 +5136,9 @@ test('historical diary browsing survives foreground and timezone change while ne
   t.mock.method(Intl.DateTimeFormat.prototype, 'resolvedOptions', function () {
     return { ...originalOptions.call(this), timeZone: zone };
   });
+  const reads = [];
   globalThis.fetch = async (url) => {
+    reads.push(new URL(String(url)).searchParams.get('timeZone'));
     const date = new URL(String(url)).searchParams.get('date') ?? foodDay;
     return {
       status: 200,
@@ -5139,8 +5147,9 @@ test('historical diary browsing survives foreground and timezone change while ne
   };
   const screen = await mountFood();
   t.after(async () => act(async () => screen.unmount()));
+  await act(async () => press(screen, 'Change diary date'));
   await act(async () => {
-    press(screen, 'Previous day');
+    press(screen, '2026-10-03');
     await flush();
     await flush();
   });
@@ -5152,7 +5161,8 @@ test('historical diary browsing survives foreground and timezone change while ne
     await flush();
   });
   assert.match(text(screen), /2026-10-03/);
-  assert.match(text(screen), /America\/Los_Angeles/);
+  assert.doesNotMatch(text(screen), /America\/Los_Angeles/);
+  assert(reads.includes('America/Los_Angeles'));
   await act(async () => press(screen, 'Add manually'));
   assert.equal(input(screen, 'Consumed date (YYYY-MM-DD)').props.value, '2026-10-03');
 });
@@ -5678,12 +5688,15 @@ test('new exercise rows stay private until acceptance, render exact ordered plai
     .map((n) => n.props.children)
     .filter((x) => typeof x === 'string');
   for (const row of document.days[0].sessions[0].exercises) {
-    assert(texts.includes(row.exercise));
-    assert.equal(
-      texts.includes(row.prescription),
-      (row.loggingMode ?? 'completion') === 'completion',
-    );
-    assert((await exerciseInfoText(screen, row.exercise)).includes(row.prescription));
+    if (row.exercise.startsWith('Superset')) {
+      assert(texts.includes('Superset 3 · 1 · row'));
+      assert(texts.includes('Superset 3 · 2 · press'));
+      assert((await exerciseInfoText(screen, 'Superset 3 · 1 · row')).includes(row.prescription));
+    } else {
+      assert(texts.includes(row.exercise));
+      assert((await exerciseInfoText(screen, row.exercise)).includes(row.prescription));
+    }
+    assert(!texts.includes(row.prescription));
   }
   assert(texts.indexOf('Dumbbell squat') < texts.indexOf('Run / walk intervals'));
   await act(async () => press(screen, 'Back to day'));
@@ -5969,24 +5982,26 @@ test('nutrition compares consumed values only to the accepted dated version; unk
   t.after(async () => act(async () => screen.unmount()));
   assert(text(screen).includes('/ 2350 kcal'));
   assert(renderedTrainingText(screen).includes('— / 140'));
-  assert.match(renderedTrainingText(screen), /known subtotal/i);
   assert(!text(screen).includes('accepted plan revision 3')); // Owner removed this verbose status line.
   assert(!text(screen).includes('0 / 2350'));
   targetMode = 'none';
+  await act(async () => press(screen, 'Change diary date'));
   await act(async () => {
-    press(screen, 'Previous day');
+    press(screen, '2026-10-03');
     await flush();
   });
   assert(!text(screen).includes('/ 2350 kcal'));
   assert(!text(screen).includes('2350'));
   targetMode = 'late';
+  await act(async () => press(screen, 'Change diary date'));
   await act(async () => {
-    press(screen, 'Previous day');
+    press(screen, '2026-10-02');
     await flush();
   });
   targetMode = 'none';
+  await act(async () => press(screen, 'Change diary date'));
   await act(async () => {
-    press(screen, 'Previous day');
+    press(screen, '2026-10-01');
     await flush();
   });
   await act(async () => {
@@ -6174,6 +6189,90 @@ async function journalEdit(screen, label, value) {
     await flush();
   });
 }
+test('saved superset logs independent sets through autosave, reopen and Finish while retaining original completion', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  const original = j.document.results[0],
+    snapshot = j.snapshot.exercises[0];
+  original.name = snapshot.name = '10–20 min · Superset A — row + press';
+  original.mode = snapshot.mode = 'completion';
+  original.completed = true;
+  snapshot.prescription =
+    '2 rounds: 10 rows per side at 15 lb, then 8 presses at 10 lb. Tip: brace gently.';
+  const server = journalServer(j);
+  let screen = await mountJournal(j);
+  assert.doesNotMatch(renderedTrainingText(screen), /10–20 min|brace gently/);
+  assert.match(await exerciseInfoText(screen, original.name), /brace gently/);
+  await act(async () => press(screen, 'Log individual exercises'));
+  assert.equal(
+    screen.root.findAllByProps({ accessibilityLabel: `Completed ${original.name}` }).length,
+    0,
+  );
+  await act(async () => press(screen, `Add notes for ${original.name}`));
+  await journalEdit(screen, `Notes for ${original.name}`, 'Saved original note');
+  await act(async () => press(screen, `Options for ${original.name}`));
+  await act(async () => press(screen, `${original.name}: Weight and reps`));
+  assert.equal(input(screen, `${original.name} · set 1 · Reps`).props.value, '');
+  assert.equal(input(screen, `Notes for ${original.name}`).props.value, 'Saved original note');
+  await act(async () => press(screen, `Options for ${original.name}`));
+  await act(async () => press(screen, `${original.name}: Completion only`));
+  const row = 'Superset 1 · 1 · row',
+    pressName = 'Superset 1 · 2 · press';
+  assert.equal(input(screen, `${row} · set 2 · Weight (lb)`).props.value, '15');
+  assert.equal(input(screen, `${pressName} · set 2 · Weight (lb)`).props.value, '10');
+  await journalEdit(screen, `${row} · set 1 · Reps`, '9');
+  await journalEdit(screen, `${pressName} · set 1 · Weight (lb)`, '12');
+  await act(async () => {
+    press(screen, 'Save workout');
+    await flush();
+    await flush();
+  });
+  const saved = server.current.document.results.filter((r) => r.name.startsWith('Superset 1 ·'));
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0].groups[0].weight, null);
+  assert.equal(saved[1].groups[0].reps, null);
+  await act(async () => screen.unmount());
+  screen = await mountJournal(j);
+  t.after(async () => act(async () => screen.unmount()));
+  assert.equal(
+    screen.root.findAllByProps({ accessibilityLabel: 'Log individual exercises' }).length,
+    0,
+  );
+  assert.equal(input(screen, `${row} · set 1 · Reps`).props.value, '9');
+  await act(async () => {
+    press(screen, 'Finish session');
+    await flush();
+    await flush();
+  });
+  const finished = server.current.document.results;
+  assert.equal(server.current.document.outcome, 'finished');
+  assert.equal(finished.find((r) => r.id === original.id).completed, true);
+  assert.equal(finished.find((r) => r.id === original.id).notes, 'Saved original note');
+  assert.deepEqual(
+    finished.filter((r) => saved.some((row) => row.id === r.id)).map((r) => r.groups[0].weight),
+    [15, 12],
+  );
+  assert.deepEqual(server.current.snapshot, j.snapshot);
+});
+
+test('ambiguous saved superset opens an inline blank strength editor and never treats minutes as reps', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  j.document.results[0].name = j.snapshot.exercises[0].name = 'Mixed superset (10–20 min)';
+  j.document.results[0].mode = j.snapshot.exercises[0].mode = 'completion';
+  j.snapshot.exercises[0].prescription = '3 rounds: 2 minutes movement then 3 minutes rest.';
+  const server = journalServer(j);
+  const screen = await mountJournal(j);
+  t.after(async () => act(async () => screen.unmount()));
+  assert.doesNotMatch(renderedTrainingText(screen), /10–20 min|3 minutes rest/);
+  await act(async () => press(screen, 'Log individual exercises'));
+  await journalEdit(screen, 'Exercise name', 'Example lift');
+  await act(async () => press(screen, 'Add strength exercise'));
+  assert.equal(input(screen, 'Example lift · set 1 · Reps').props.value, '');
+  assert.equal(input(screen, 'Example lift · set 1 · Weight (lb)').props.value, '');
+  assert.equal(server.commands.length, 0);
+});
+
 test('journal uses blue editable recommendations, compact set controls and Finish recording without confirmation checkboxes', async (t) => {
   globalThis.__fitquestSecure.clear();
   const j = journalFixture(),
@@ -7411,7 +7510,7 @@ test('current saved plans render hostile exercise and nutrition text literally w
   assert(strings().includes(rationale));
   await act(async () => press(screen, 'Session 1 on 2026-10-05'));
   assert(strings().includes(exercise));
-  assert(strings().includes(prescription)); // Completion-only instructions remain visible and literal.
+  assert(!strings().includes(prescription)); // The info popup retains exact completion-only instructions.
   await act(async () => press(screen, `Information for ${exercise}`));
   assert(strings().includes(prescription));
   assert.equal(
@@ -8496,7 +8595,7 @@ test('table logging has one column header, short recommendations and inline warm
     globalThis.cancelAnimationFrame = oldCancel;
   });
   const displayed = renderedTrainingText(screen);
-  assert.match(displayed, /Recommended: 3 × 8, 40 lbs/);
+  assert.match(displayed, /3 × 8 · 40 lbs/);
   assert.match(displayed, /Weight \(lbs\)/);
   assert.equal(
     screen.root.findAllByType('Text').filter((n) => n.children.join('') === 'Set').length,
@@ -8537,8 +8636,8 @@ test('table logging has one column header, short recommendations and inline warm
     );
   });
   t.after(async () => act(async () => warmup.unmount()));
-  assert.match(renderedTrainingText(warmup), /5 minutes easy movement/);
-  assert.match(renderedTrainingText(warmup), /set rack safeties before work sets/);
+  assert.doesNotMatch(renderedTrainingText(warmup), /5 minutes easy movement|set rack safeties/);
+  assert.match(await exerciseInfoText(warmup, 'Warm-up'), /5 minutes easy movement/);
 });
 test('weight setting synchronizes across fresh clients, preserves original records, and reconciles a lost save response without a second write', async (t) => {
   globalThis.__fitquestSecure.clear();
@@ -8596,7 +8695,7 @@ test('weight setting synchronizes across fresh clients, preserves original recor
   let screen = await mountUnitJournal();
   await weightPress(screen, 'Kilograms (kg)');
   assert.equal(input(screen, 'Dumbbell squat · set 1 · Weight (kg)').props.value, '18.14');
-  assert.match(renderedTrainingText(screen), /Recommended: 3 × 8, 18.14 kg/);
+  assert.match(renderedTrainingText(screen), /3 × 8 · 18.14 kg/);
   assert.deepEqual(j, original, 'preference change does not write the saved journal or plan');
   await act(async () => screen.unmount());
   screens.pop();
@@ -8803,7 +8902,7 @@ test('Romanian deadlift fallback shows 3 × 6–8 and seeds three editable rows 
     server = journalServer(j),
     screen = await mountJournal(j);
   t.after(async () => act(async () => screen.unmount()));
-  assert.match(renderedTrainingText(screen), /Recommended: 3 × 6–8/);
+  assert.match(renderedTrainingText(screen), /3 × 6–8/);
   for (let n = 1; n <= 3; n++) {
     assert.equal(input(screen, `Barbell Romanian deadlift · set ${n} · Reps`).props.value, '6–8');
     assert.equal(

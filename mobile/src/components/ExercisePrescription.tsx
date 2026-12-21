@@ -1,8 +1,8 @@
-import { Text, View } from 'react-native';
+import { Text } from 'react-native';
 import type { ExerciseLogging } from '../../../backend/src/shared/exerciseLogging';
 import { useWeightUnits } from '../features/account/WeightUnitPreference';
-import { weightLabel, weightNumber, weightText } from '../features/account/weightUnits';
-import { colors, ui } from './Design';
+import { weightLabel, weightNumber } from '../features/account/weightUnits';
+import { colors } from './Design';
 export function recommendation(hint: ExerciseLogging, unit: 'lb' | 'kg') {
   const range = (r: { min: number; max: number }, from?: 'lb' | 'kg') => {
     const a = from ? weightNumber(r.min, from, unit) : String(r.min),
@@ -29,35 +29,24 @@ export function recommendation(hint: ExerciseLogging, unit: 'lb' | 'kg') {
     : '';
   return [dose, hint.load ? `${range(hint.load, hint.load.unit)} ${weightLabel(unit)}${basis}` : '']
     .filter(Boolean)
-    .join(', ');
+    .join(' · ');
 }
-export function ExercisePrescription({
-  prescription,
-  mode,
-  hint,
-}: {
-  prescription: string;
-  mode: string;
-  hint: ExerciseLogging;
-}) {
+export function ExercisePrescription({ mode, hint }: { mode: string; hint: ExerciseLogging }) {
   const { unit } = useWeightUnits();
-  if (mode === 'completion')
-    return (
-      <View style={{ gap: 6 }}>
-        <Text selectable style={ui.copy}>
-          {weightText(prescription, unit)}
-        </Text>
-        {hint.description && hint.description.trim() !== prescription.trim() && (
-          <Text selectable style={ui.copy}>
-            {weightText(hint.description, unit)}
-          </Text>
-        )}
-      </View>
-    );
+  if (mode === 'completion') return null;
   const summary = recommendation(hint, unit);
   return summary ? (
-    <Text style={{ fontSize: 13, lineHeight: 19, color: colors.muted }}>
-      Recommended: {summary}
-    </Text>
+    <Text style={{ fontSize: 13, lineHeight: 19, color: colors.muted }}>{summary}</Text>
   ) : null;
+}
+
+// Preserve actual activity durations. Remove only explicit elapsed-clock labels.
+export function exerciseDisplayName(name: string) {
+  const clock =
+    /(?:\b(?:minutes?|mins?)\s+\d{1,3}\s*[–—-]\s*\d{1,3}\b|\b\d{1,3}:\d{2}\s*[–—-]\s*\d{1,3}:\d{2}\b|\b\d{1,3}\s*[–—-]\s*\d{1,3}\s*(?:minutes?|mins?)\b)/i;
+  const annotation = new RegExp(
+    `^\\s*[([]?\\s*${clock.source}\\s*[)\\]]?\\s*[:·–—-]?\\s*|\\s*[:·–—-]?\\s*[([]?\\s*${clock.source}\\s*[)\\]]?\\s*$`,
+    'gi',
+  );
+  return name.replace(annotation, '').trim() || name;
 }

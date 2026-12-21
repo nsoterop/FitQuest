@@ -1,4 +1,4 @@
-import { Icon } from '../../components/Icon';
+import { DiaryDatePicker } from './DiaryDatePicker';
 import { nutritionTargetRequest, TrainingError } from '../training/trainingApi';
 import type { AcceptedNutrition } from '../../../../backend/src/shared/documentPlanContract';
 import { FoodLibraryScreen } from './FoodLibraryScreen';
@@ -9,8 +9,6 @@ import { useConversationScroll } from '../../components/ConversationScrollView';
 import {
   foodItemTotal,
   foodToday,
-  foodDate,
-  shiftFoodDate,
   foodTotal,
   foodAverage,
   nutrients,
@@ -304,7 +302,6 @@ function AccountNutritionScreen({
     [librarySource, setLibrarySource] = useState<FoodEntry | null>(null);
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [date, setDate] = useState(foodToday(zone)),
-    [dateText, setDateText] = useState(foodToday(zone)),
     [editingDate, setEditingDate] = useState(false),
     [state, setState] = useState<FoodState | null>(null),
     [view, setView] = useState<'diary' | 'trends' | 'compose' | 'manual' | 'review' | 'detail'>(
@@ -339,11 +336,9 @@ function AccountNutritionScreen({
     followToday.current = d === foodToday(zoneRef.current);
     dateRef.current = d;
     setDate(d);
-    setDateText(d);
   }
   const [targetRefresh, setTargetRefresh] = useState(0);
-  const [target, setTarget] = useState<AcceptedNutrition | null>(null),
-    [targetStatus, setTargetStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [target, setTarget] = useState<AcceptedNutrition | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     targetPending.current = controller;
@@ -352,19 +347,17 @@ function AccountNutritionScreen({
       targetScope.current = scope;
       setTarget(null);
     }
-    setTargetStatus('loading');
     void accessToken()
       .then((t) => nutritionTargetRequest(date, t, controller.signal))
       .then((t) => {
         if (!controller.signal.aborted) {
           setTarget(t);
           targetReadAt.current = Date.now();
-          setTargetStatus('ready');
         }
       })
       .catch((e) => {
         if (!controller.signal.aborted) {
-          setTargetStatus('error');
+          setTarget(null);
           if (e instanceof TrainingError && e.code === 'session_ended') onSessionEnded?.();
         }
       })
@@ -700,8 +693,8 @@ function AccountNutritionScreen({
   }
   const entry = state?.entries.find((e) => e.id === detail && !e.deletedAt);
   const entries = state?.entries.filter((e) => !e.deletedAt && e.document.date === date) ?? [];
-  const hasKnown = (n: (typeof nutrients)[number]) =>
-    entries.some((e) => e.document.items.some((i) => i.nutrients[n].value !== null));
+  const diaryTotals = entries.map((e) => e.document);
+  const calories = foodTotal(diaryTotals, 'calories');
   const foodDraftPresent =
     !!draft.message || !!draft.document || !!draft.candidate || !!draft.pending;
   function start(manual: boolean) {
@@ -871,75 +864,13 @@ function AccountNutritionScreen({
                   </Pressable>
                 ))}
               </View>
-              <View style={ui.row}>
-                <Action
-                  label="Previous day"
-                  secondary
-                  disabled={busy}
-                  onPress={() => {
-                    const d = shiftFoodDate(date, -1);
-                    selectDate(d);
-                  }}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Change diary date"
-                  accessibilityState={{ expanded: editingDate }}
-                  style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-                  onPress={() => setEditingDate((v) => !v)}
-                >
-                  <Icon name="calendar-days" color={colors.action} />
-                  <Text style={ui.label}>
-                    {new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                      timeZone: 'UTC',
-                    })}
-                  </Text>
-                  <Icon name="chevron-down" color={colors.action} />
-                </Pressable>
-                <Action
-                  label="Next day"
-                  secondary
-                  disabled={busy || date >= foodToday(zone)}
-                  onPress={() => {
-                    const d = shiftFoodDate(date, 1);
-                    selectDate(d);
-                  }}
-                />
-              </View>
-              <Text style={ui.copy}>
-                Diary date · {date} · {zone}
-              </Text>
-              {editingDate && (
-                <>
-                  {field('Diary date (YYYY-MM-DD)', dateText, setDateText)}
-                  <Action
-                    label="View date"
-                    secondary
-                    disabled={busy}
-                    onPress={() => {
-                      if (foodDate(dateText) && dateText <= foodToday(zone)) {
-                        selectDate(dateText);
-                        setEditingDate(false);
-                      } else setError('Choose a valid consumed date, today or earlier.');
-                    }}
-                  />
-                </>
-              )}
-              {foodDraftPresent && (
-                <>
-                  <Text style={ui.copy}>
-                    Saved food draft · {draft.document?.date ?? draft.date} ·{' '}
-                    {draft.document?.timeZone ?? draft.timeZone}
-                  </Text>
-                  <Action
-                    label="Resume food draft"
-                    secondary
-                    onPress={() => setView(doc ? 'review' : 'compose')}
-                  />
-                </>
-              )}
+              <DiaryDatePicker
+                date={date}
+                today={foodToday(zone)}
+                disabled={busy}
+                onSelect={selectDate}
+                onOpenChange={setEditingDate}
+              />
               {!state ? (
                 <Notice>
                   {busy
@@ -950,41 +881,19 @@ function AccountNutritionScreen({
                 <FoodTrends state={state} />
               ) : (
                 <>
-                  <Text style={ui.label}>
-                    {date < foodToday(zone)
-                      ? 'Past day · logged intake · editable'
-                      : 'Today · partial logged intake'}
-                  </Text>
-                  <Text style={ui.eyebrow}>
-                    {foodTotal(
-                      entries.map((e) => e.document),
-                      'calories',
-                    ).unknown
-                      ? 'CALORIES · KNOWN SUBTOTAL'
-                      : 'CALORIES LOGGED'}
-                  </Text>
+                  <Text style={ui.eyebrow}>Calories Logged</Text>
                   <Text style={[ui.title, { fontSize: 48, lineHeight: 54 }]}>
-                    {hasKnown('calories')
-                      ? number(
-                          foodTotal(
-                            entries.map((e) => e.document),
-                            'calories',
-                          ).value,
-                        )
+                    {calories.known
+                      ? `${calories.estimated ? '≈ ' : ''}${number(calories.value)}`
                       : '—'}{' '}
-                    <Text style={ui.copy}>{daily ? `/ ${daily.caloriesKcal} kcal` : 'kcal'}</Text>
-                  </Text>
-                  <Text style={ui.copy}>
-                    {entries.length
-                      ? `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} · ${date < foodToday(zone) ? 'Logged intake for this date' : 'Your day so far'}`
-                      : 'No food logged for this date.'}
+                    <Text style={ui.copy}>
+                      {daily ? `/ ${daily.caloriesKcal} kcal` : 'kcal'}
+                      {calories.known && calories.unknown ? ' · known subtotal' : ''}
+                    </Text>
                   </Text>
                   <View style={ui.row}>
                     {nutrients.slice(1).map((n) => {
-                      const t = foodTotal(
-                        entries.map((e) => e.document),
-                        n,
-                      );
+                      const t = foodTotal(diaryTotals, n);
                       return (
                         <View
                           key={n}
@@ -1004,13 +913,15 @@ function AccountNutritionScreen({
                         >
                           <Text style={ui.label}>{labels[n]}</Text>
                           <Text style={ui.section}>
-                            {hasKnown(n) ? number(t.value) : '—'}
+                            {t.known ? `${t.estimated ? '≈ ' : ''}${number(t.value)}` : '—'}
                             {daily
                               ? ` / ${n === 'protein' ? daily.proteinGrams : n === 'carbs' ? daily.carbohydrateGrams : daily.fatGrams}`
                               : ''}{' '}
                             g
                           </Text>
-                          {t.unknown > 0 && <Text style={ui.label}>Known subtotal</Text>}
+                          {t.known > 0 && t.unknown > 0 && (
+                            <Text style={ui.label}>Known subtotal</Text>
+                          )}
                         </View>
                       );
                     })}
@@ -1023,30 +934,6 @@ function AccountNutritionScreen({
                       )
                     }
                   />
-                  {target?.nutrition.status === 'unavailable' && (
-                    <Text style={ui.copy}>Targets unavailable: {target.nutrition.rationale}</Text>
-                  )}
-                  {targetStatus === 'error' && (
-                    <Text style={ui.copy}>
-                      Couldn’t refresh nutrition targets.
-                      {target ? ' Showing the last loaded targets.' : ''}
-                    </Text>
-                  )}
-                  {nutrients.map((n) => {
-                    const t = foodTotal(
-                      entries.map((e) => e.document),
-                      n,
-                    );
-                    return t.unknown || t.estimated ? (
-                      <Text key={n} style={ui.copy}>
-                        {labels[n]}:{' '}
-                        {t.unknown
-                          ? `${t.unknown} unknown ${t.unknown === 1 ? 'value' : 'values'} · shown amount is a known subtotal. `
-                          : ''}
-                        {t.estimated ? 'Includes estimates.' : ''}
-                      </Text>
-                    ) : null;
-                  })}
                   <Action
                     label="Saved meals & recipes"
                     secondary
@@ -1058,6 +945,20 @@ function AccountNutritionScreen({
                   />
                   <View style={ui.divider} />
                   <Text style={ui.section}>Your meals</Text>
+                  {foodDraftPresent && (
+                    <>
+                      <Text style={ui.copy}>
+                        Saved food draft · {draft.document?.date ?? draft.date} ·{' '}
+                        {draft.document?.timeZone ?? draft.timeZone}
+                      </Text>
+                      <Action
+                        label="Resume food draft"
+                        secondary
+                        onPress={() => setView(doc ? 'review' : 'compose')}
+                      />
+                    </>
+                  )}
+
                   <Action
                     label="Tell AI what I ate"
                     disabled={busy || blocked}

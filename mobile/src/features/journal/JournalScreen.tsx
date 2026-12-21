@@ -1,6 +1,13 @@
+import {
+  isStrengthSuperset,
+  strengthSuperset,
+  supersetResultId,
+  supersetComponentName,
+  isSupersetResult,
+} from '../../../../backend/src/shared/strengthSuperset';
 import { useWeightUnits } from '../account/WeightUnitPreference';
 import { weightNumber, weightLabel, type WeightUnit } from '../account/weightUnits';
-import { ExercisePrescription } from '../../components/ExercisePrescription';
+import { ExercisePrescription, exerciseDisplayName } from '../../components/ExercisePrescription';
 import { Icon } from '../../components/Icon';
 import { ExerciseInfo } from '../../components/ExerciseInfo';
 import { WorkoutMarkdown } from '../training/WorkoutMarkdown';
@@ -513,6 +520,40 @@ function JournalEditor({
       !!doc?.run ||
       isRunningActivity(doc.title) ||
       doc.results.some((r) => !r.removed && isRunningActivity(r.name)));
+  const [addingStrength, setAddingStrength] = useState<string>();
+  function logSuperset(original: NonNullable<Journal['snapshot']['exercises'][number]>) {
+    const next = current.current?.document;
+    if (!next || next.outcome !== 'in_progress') return;
+    const components = strengthSuperset(original.name, original.prescription);
+    if (!components.length) {
+      setAddingStrength(original.id);
+      setAdding(false);
+      setNewName('');
+      return;
+    }
+    const added: JournalResult[] = components.flatMap((component, i) => {
+      const id = supersetResultId(original.id, i);
+      if (next.results.some((r) => r.id === id)) return [];
+      return [
+        {
+          id,
+          name: supersetComponentName(component.exercise, original.position, i),
+          mode: component.loggingMode!,
+          groups: Array.from({ length: component.logging?.setCount ?? 1 }, () =>
+            emptySet(operationId, component.logging?.load?.unit ?? unit),
+          ),
+          completed: null,
+          removed: false,
+          notes: '',
+        },
+      ];
+    });
+    if (!added.length || next.results.length + added.length > 96) return;
+    const position = next.results.findIndex((r) => r.id === original.id) + 1;
+    const results = [...next.results];
+    results.splice(position, 0, ...added);
+    documentChange({ ...next, results });
+  }
   const savedRun = savedDoc?.run;
   const runUnfinished = !!doc?.run && !!draft && projectRun(doc.run, draft.fields).unfinished;
   function rowChange(id: string, fn: (r: JournalResult) => void) {
@@ -739,6 +780,26 @@ function JournalEditor({
           ) : null}
           {doc.results.map((r) => {
             const original = draft.journal?.snapshot.exercises.find((e) => e.id === r.id);
+            const superset =
+              original?.mode === 'completion' &&
+              isStrengthSuperset(original.name, original.prescription);
+            const components = superset
+              ? strengthSuperset(original.name, original.prescription)
+              : [];
+            const remaining = components.filter(
+              (_, i) => !doc.results.some((row) => row.id === supersetResultId(r.id, i)),
+            ).length;
+            const members = superset
+              ? doc.results.filter((row) => isSupersetResult(r.id, row.id))
+              : [];
+            const sourceExercise =
+              original ??
+              draft.journal?.snapshot.exercises.find(
+                (e) =>
+                  e.mode === 'completion' &&
+                  isStrengthSuperset(e.name, e.prescription) &&
+                  isSupersetResult(e.id, r.id),
+              );
             return (
               <View
                 key={r.id}
@@ -751,14 +812,15 @@ function JournalEditor({
               >
                 <View style={ui.row}>
                   <Text accessibilityRole="header" style={[ui.section, { flex: 1 }]}>
-                    {r.name}
+                    {exerciseDisplayName(r.name)}
                   </Text>
                   <ExerciseInfo
                     name={r.name}
                     prescription={
-                      original?.prescription ?? 'No prescription was saved for this added activity.'
+                      sourceExercise?.prescription ??
+                      'No prescription was saved for this added activity.'
                     }
-                    description={original?.logging?.description}
+                    description={sourceExercise?.logging?.description}
                   />
                   <Pressable
                     accessibilityRole="button"
@@ -776,12 +838,77 @@ function JournalEditor({
                     <Icon name="ellipsis" />
                   </Pressable>
                 </View>
-                {original && (
-                  <ExercisePrescription
-                    prescription={original.prescription}
-                    mode={r.mode}
-                    hint={loggingFor(draft.journal!, r.id)}
-                  />
+                <ExercisePrescription mode={r.mode} hint={loggingFor(draft.journal!, r.id)} />
+                {superset &&
+                  r.mode === 'completion' &&
+                  addingStrength !== r.id &&
+                  !r.removed &&
+                  doc.outcome === 'in_progress' &&
+                  (!components.length || remaining > 0) && (
+                    <Action
+                      label="Log individual exercises"
+                      secondary
+                      compact
+                      disabled={blocked || doc.results.length + Math.max(remaining, 1) > 96}
+                      onPress={() => logSuperset(original)}
+                    />
+                  )}
+                {addingStrength === r.id && !r.removed && doc.outcome === 'in_progress' && (
+                  <>
+                    <JournalField
+                      label="Exercise name"
+                      value={newName}
+                      maxLength={160}
+                      onChange={setNewName}
+                      disabled={blocked}
+                    />
+                    <Action
+                      label="Add strength exercise"
+                      secondary
+                      disabled={
+                        blocked ||
+                        !newName.trim() ||
+                        doc.results.length >= 96 ||
+                        members.length >= 8 ||
+                        members.some(
+                          (row) => row.name.toLowerCase() === newName.trim().toLowerCase(),
+                        )
+                      }
+                      onPress={() => {
+                        const latest = current.current?.document;
+                        const name = newName.trim();
+                        if (!latest || !name || latest.results.length >= 96) return;
+                        let index = latest.results.findIndex((row) => row.id === r.id) + 1;
+                        const isMember = (id: string) => isSupersetResult(r.id, id);
+                        while (index < latest.results.length && isMember(latest.results[index]!.id))
+                          index++;
+                        const members = latest.results.filter((row) => isMember(row.id));
+                        if (
+                          members.some((row) => row.name.toLowerCase() === name.toLowerCase()) ||
+                          members.length >= 8
+                        )
+                          return;
+                        const results = [...latest.results];
+                        results.splice(index, 0, {
+                          id: supersetResultId(r.id, members.length),
+                          name,
+                          mode: 'weighted_reps',
+                          groups: [emptySet(operationId, unit)],
+                          completed: null,
+                          removed: false,
+                          notes: '',
+                        });
+                        documentChange({ results });
+                        setNewName('');
+                      }}
+                    />
+                    <Action
+                      label="Done adding exercises"
+                      secondary
+                      compact
+                      onPress={() => setAddingStrength(undefined)}
+                    />
+                  </>
                 )}
                 {menu === r.id && (
                   <>
@@ -824,6 +951,7 @@ function JournalEditor({
                 ) : (
                   <JournalExercise
                     result={r}
+                    showCompletion={!members.some((row) => !row.removed)}
                     hint={loggingFor(draft.journal!, r.id)}
                     fields={draft.fields}
                     showRecommendations={doc.outcome === 'in_progress' || !!draft.finishRequested}

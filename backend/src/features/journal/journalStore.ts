@@ -1,3 +1,4 @@
+import { strengthSuperset, supersetComponentName } from '../../shared/strengthSuperset.js';
 import { lockAccountData } from '../account/accountResetStore.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
@@ -275,6 +276,19 @@ export function journalStore(pool: Pool) {
               )?.sessions[ref.sessionIndex];
               if (!session) fail('journal_source_unavailable');
               title = session.title;
+              const sourceRows: ExerciseRow[] = session.exercises ?? [];
+              let remainingRows = 96 - sourceRows.length;
+              const rows = sourceRows.flatMap((row, position) => {
+                if ((row.loggingMode ?? 'completion') !== 'completion') return [row];
+                const components = strengthSuperset(row.exercise, row.prescription);
+                if (!components.length || components.length - 1 > remainingRows) return [row];
+                remainingRows -= components.length - 1;
+                return components.map((component, i) => ({
+                  ...component,
+                  exercise: supersetComponentName(component.exercise, position, i),
+                  logging: { ...component.logging!, description: row.logging?.description ?? null },
+                }));
+              });
               snapshot = {
                 source: ref,
                 schemaVersion: version,
@@ -283,7 +297,7 @@ export function journalStore(pool: Pool) {
                 session,
                 fingerprint: hash({ source: ref, version, session }),
                 workoutMarkdown: session.workoutMarkdown ?? null,
-                exercises: (session.exercises ?? []).map((e: ExerciseRow, i: number) => ({
+                exercises: rows.map((e, i) => ({
                   id: randomUUID(),
                   position: i,
                   name: e.exercise,

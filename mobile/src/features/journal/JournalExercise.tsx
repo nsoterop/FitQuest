@@ -14,6 +14,7 @@ export function JournalExercise({
   hint,
   fields,
   showRecommendations = true,
+  showCompletion = true,
   disabled,
   onField,
   onChange,
@@ -22,6 +23,7 @@ export function JournalExercise({
   hint: ExerciseLogging;
   fields: Record<string, string>;
   showRecommendations?: boolean;
+  showCompletion?: boolean;
   disabled: boolean;
   onField: (key: string, value: string, unit?: WeightUnit) => void;
   onChange: (change: (row: JournalResult) => void) => void;
@@ -35,7 +37,13 @@ export function JournalExercise({
   const [notesOpen, setNotesOpen] = useState(!!r.notes);
   return (
     <>
-      {r.mode === 'completion' ? (
+      {r.mode === 'completion' && !showCompletion ? (
+        r.completed !== null && (
+          <Text style={ui.copy}>
+            Original completion: {r.completed ? 'Completed' : 'Incomplete'}
+          </Text>
+        )
+      ) : r.mode === 'completion' ? (
         <Pressable
           accessibilityRole="checkbox"
           accessibilityLabel={`Completed ${r.name}`}

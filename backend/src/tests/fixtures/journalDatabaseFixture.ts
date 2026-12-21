@@ -317,7 +317,20 @@ export async function verifyJournalDatabase(
         ),
       );
       assert.equal(j.snapshot.exercises[1]!.mode, 'weighted_reps');
-      assert.equal(j.snapshot.exercises[4]!.mode, 'reps');
+      assert.equal(j.snapshot.exercises.find((e) => e.name === 'Crab reach')?.mode, 'reps');
+      const pair = j.snapshot.exercises.filter((e) => e.name.startsWith('Superset 3 ·'));
+      assert.deepEqual(
+        pair.map((e) => [e.mode, e.logging?.setCount, e.logging?.reps, e.logging?.load?.min]),
+        [
+          ['weighted_reps', 3, { min: 8, max: 10 }, 15],
+          ['weighted_reps', 3, { min: 8, max: 8 }, 10],
+        ],
+      );
+      assert.equal(new Set(pair.map((e) => e.id)).size, 2);
+      assert.equal(
+        j.snapshot.exercises.find((e) => e.name === 'Run / walk intervals')?.mode,
+        'completion',
+      );
       assert.equal(
         (await store.command(f.a, { ...f.cmd, operationId: randomUUID() })).journalId,
         j.id,
@@ -513,7 +526,7 @@ export async function verifyJournalDatabase(
     },
   );
   await t.test(
-    'legacy v1-v3 prescriptions remain exact without parsing; unplanned activities and all history remain independent',
+    'legacy v1-v3 source prescriptions remain exact; only explicit strength pairs gain log rows',
     async () => {
       for (const version of ['document-week-v1', 'document-week-v2', 'document-week-v3']) {
         const f = await fresh(version),
@@ -523,7 +536,15 @@ export async function verifyJournalDatabase(
         if (version === 'document-week-v1') {
           assert.equal(j.document.results.length, 0);
           assert.match(j.snapshot.workoutMarkdown!, /Crab reach/);
-        } else assert(j.document.results.every((r) => r.mode === 'completion'));
+        } else {
+          const rows = j.snapshot.exercises;
+          assert.equal(rows.filter((e) => e.mode === 'weighted_reps').length, 2);
+          assert(
+            rows
+              .filter((e) => e.mode !== 'completion')
+              .every((e) => e.name.startsWith('Superset 3 ·')),
+          );
+        }
         const unplanned = await store.command(f.a, {
           ...f.cmd,
           operationId: randomUUID(),

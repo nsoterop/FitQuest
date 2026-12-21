@@ -100,7 +100,7 @@ export function prepareCoaching(
       ? {
           instructions: [
             athleteDataPolicy,
-            'You only format a saved week. Use the seven provided dates in order. Preserve every session, workout order, rest day, exercise and dose. Never replan, add options, supply missing numbers, or add nutrition. Copy exercise names and dose wording faithfully. Combine related table cells, including rest and effort, into the prescription. Preserve both sessions of a split day and distinguish optional recovery from a rest day with no planned session.',
+            'You only format a saved week. Use the seven provided dates in order. Preserve every session, workout order, rest day, exercise and dose, including each named strength superset exercise as its own row. Never replan, add options, supply missing numbers, or add nutrition. Copy exercise names and dose wording faithfully. Combine related table cells, including rest and effort, into the prescription. Preserve both sessions of a split day and distinguish optional recovery from a rest day with no planned session.',
             'Preserve stated session timing and durations. In the availability facts, retain explicit duration targets and time limits from the user reports, including whether it applies per session or per day and whether requested warm-ups or cooldowns count toward it. If workoutExtras is provided, retain the chosen treatment where applicable. More specific user instructions take precedence.',
             loggingInstruction,
             'Separately summarize user-reported constraints in facts, covering goals, availability, equipment, experience and limitations. Mark facts model_inference when summarized from reports and unknown when missing. Do not assume or invent facts.',
@@ -179,7 +179,10 @@ export function formattedCoachingWeek(value: unknown, source: { text: string; da
       day.sessions.some((session) =>
         session.exercises.some(
           (exercise) =>
-            !original.includes(normalized(exercise.exercise)) ||
+            (!original.includes(normalized(exercise.exercise)) &&
+              !original.includes(
+                normalized(exercise.exercise).replace(/^[a-z][1-4](?:[.):]|\s+·)?\s+(?=\S)/i, ''),
+              )) ||
             numbers(exercise.prescription).some((value) => !sourceNumbers.has(value)),
         ),
       ),

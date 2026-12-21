@@ -153,7 +153,7 @@ export function checkDocumentResult(value: unknown, input: PlanningInput): Nutri
   return checkDocument(value.result.plan, input);
 }
 export const loggingInstruction =
-  'For each exercise row, add loggingMode: weighted_reps for a prescription accurately logged with weight, sets and reps; reps for sets and reps without weight; completion for everything else or ambiguous/composite work. Choose from the actual prescription, not its name alone. This selects only the logging layout; keep activities and prescriptions unrestricted.';
+  'For each exercise row, add loggingMode: weighted_reps for a prescription accurately logged with weight, sets and reps; reps for sets and reps without weight; completion for everything else or ambiguous/composite work. Choose from the actual prescription, not its name alone. For a strength superset, keep each exercise in its own adjacent row with its own sets, reps, and explicitly recommended load if available. Prefix exercise names in each superset with visible labels like A1 and A2, using a different letter for each superset. Keep the grouping and shared rest in the prescription. Keep weight entry available for loadable strength exercises even when no weight is recommended. Leave recommended load unknown unless supported by an athlete-supplied or comparable recorded baseline. Keep genuine timed and ambiguous composite activities completion-only. Omit elapsed-clock slots such as 10–20 min for individual exercises; preserve actual timed doses and recovery.';
 const validate = new Ajv({ strict: true }).compile<NutritionDocumentPlan>(
   compatibleMetadataSchema(documentSchema),
 );

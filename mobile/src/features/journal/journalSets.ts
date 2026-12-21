@@ -1,3 +1,7 @@
+import {
+  strengthSuperset,
+  supersetResultId,
+} from '../../../../backend/src/shared/strengthSuperset';
 import { weightEntry, type WeightUnit } from '../account/weightUnits';
 import type {
   Journal,
@@ -18,6 +22,16 @@ export const emptySet = (id: () => string, unit: 'lb' | 'kg' = 'lb'): SetGroup =
 });
 export function loggingFor(j: Journal, resultId: string): ExerciseLogging {
   const e = j.snapshot.exercises.find((e) => e.id === resultId);
+  if (!e) {
+    for (const parent of j.snapshot.exercises) {
+      if (parent.mode !== 'completion' || parent.id.slice(0, -1) !== resultId.slice(0, -1))
+        continue;
+      const component = strengthSuperset(parent.name, parent.prescription).find(
+        (_, i) => supersetResultId(parent.id, i) === resultId,
+      );
+      if (component?.logging) return component.logging;
+    }
+  }
   const fallback = prescriptionHints(e?.prescription ?? '', e?.mode ?? 'completion');
   if (!e?.logging) return fallback;
   return {
