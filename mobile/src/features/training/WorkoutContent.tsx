@@ -12,7 +12,7 @@ import {
   supersetComponentName,
 } from '../../../../backend/src/shared/strengthSuperset';
 import { ExerciseInfo } from '../../components/ExerciseInfo';
-// Native text only. Rows never execute HTML, load remote media or parse dose values.
+// Native text only. Display summaries never change the saved prescription.
 export function WorkoutContent({
   session,
 }: {
@@ -72,7 +72,7 @@ export function WorkoutContent({
                   description={row.logging?.description}
                 />
               </View>
-              <ExercisePrescription mode={row.loggingMode ?? 'completion'} hint={hint} />
+              <ExercisePrescription prescription={row.prescription} hint={hint} />
             </View>
           );
         })}

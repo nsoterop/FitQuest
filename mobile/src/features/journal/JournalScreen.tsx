@@ -843,7 +843,10 @@ function JournalEditor({
                     <Icon name="ellipsis" />
                   </Pressable>
                 </View>
-                <ExercisePrescription mode={r.mode} hint={loggingFor(draft.journal!, r.id)} />
+                <ExercisePrescription
+                  prescription={original?.prescription}
+                  hint={loggingFor(draft.journal!, r.id)}
+                />
                 {superset &&
                   r.mode === 'completion' &&
                   addingStrength !== r.id &&

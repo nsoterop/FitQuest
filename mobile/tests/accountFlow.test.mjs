@@ -6189,6 +6189,153 @@ async function journalEdit(screen, label, value) {
     await flush();
   });
 }
+test('workout and journal cards summarize explicit objective doses and preserve full prescriptions in info', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { WorkoutContent } = await import('../src/features/training/WorkoutContent.tsx');
+  const commonHint = { version: 1, setCount: null, reps: null, load: null, description: null };
+  const examples = [
+    {
+      exercise: 'Long easy run',
+      prescription: 'Run 2 miles at conversational pace, no fast finishing.',
+      expected: '2 miles',
+      logging: { ...commonHint, setCount: 1 },
+    },
+    {
+      exercise: 'Recovery jog',
+      prescription: '2 easy miles. Keep the stride relaxed.',
+      expected: '2 miles',
+    },
+    {
+      exercise: 'Front plank',
+      prescription: '3 × 30–45 s; rest 60 seconds and keep ribs down.',
+      expected: '3 × 30–45 sec',
+    },
+    {
+      exercise: 'Side plank',
+      prescription: '3 sets of 30–45 seconds per side, rest as needed.',
+      expected: '3 × 30–45 sec per side',
+    },
+    {
+      exercise: 'Crab reach',
+      prescription: '2 rounds of 5–8 per side; pause 2 seconds at each reach.',
+      expected: '2 × 5–8 per side',
+    },
+    {
+      exercise: 'Run / walk intervals',
+      prescription: '6 rounds: run 200 m at RPE 7, then walk 100 m for recovery.',
+      expected: '6 × 200 m',
+    },
+    {
+      exercise: 'Loaded carry',
+      prescription: '3 × 20 meters. Walk tall.',
+      expected: '3 × 20 meters · 25 lbs per dumbbell',
+      logging: {
+        ...commonHint,
+        setCount: 3,
+        reps: { min: 20, max: 20 },
+        load: { min: 25, max: 25, unit: 'lb', basis: 'per_dumbbell' },
+      },
+    },
+    {
+      exercise: 'Split squat',
+      prescription: '3 × 8 per side; rest 30 sec between sides.',
+      expected: '3 × 8 per side',
+      loggingMode: 'reps',
+      logging: { ...commonHint, setCount: 3, reps: { min: 8, max: 8 } },
+    },
+    {
+      exercise: 'Tempo work',
+      prescription: '10 min/mile if comfortable. Rest 90 seconds afterward.',
+      expected: 'See exercise details',
+    },
+    {
+      exercise: 'Balance practice',
+      prescription: '10–20 min · Practice gentle reaches with control.',
+      expected: 'See exercise details',
+    },
+    {
+      exercise: 'Steady walk',
+      prescription: 'Minutes 10–20: Walk 2 km, then stretch.',
+      expected: '2 km',
+    },
+    {
+      exercise: 'Easy trail run',
+      prescription: 'Run easy for 2 miles. Walk hills if needed.',
+      expected: '2 miles',
+    },
+    { exercise: 'Box squat', prescription: '3 × 8', expected: '3 × 8' },
+    { exercise: 'Bird dog', prescription: '3 sets of 10; hold steady.', expected: '3 × 10' },
+    {
+      exercise: 'Farmer hold',
+      prescription: 'Hold for 30 sec.',
+      expected: '3 × 30 sec',
+      logging: { ...commonHint, setCount: 3 },
+    },
+    {
+      exercise: 'Quick feet',
+      prescription: '3 × 30 sec work, 15 sec rest.',
+      expected: '3 × 30 sec',
+    },
+    {
+      exercise: 'Rest break',
+      prescription: '60 sec rest before starting.',
+      expected: 'See exercise details',
+    },
+    {
+      exercise: 'Cadence practice',
+      prescription: '3 × 8 km/h while relaxed.',
+      expected: 'See exercise details',
+    },
+    {
+      exercise: 'Long ride',
+      prescription: '1 hour 10 minutes on rolling roads.',
+      expected: '1 hr 10 min',
+    },
+  ];
+  const rows = examples.map(({ expected, ...row }) => ({ loggingMode: 'completion', ...row }));
+  let workout;
+  await act(async () => {
+    workout = TestRenderer.create(
+      React.createElement(WorkoutContent, { session: { exercises: rows } }),
+    );
+  });
+  t.after(async () => act(async () => workout.unmount()));
+  const j = journalFixture();
+  j.snapshot.exercises = rows.map((row, position) => ({
+    id: randomUUID(),
+    position,
+    name: row.exercise,
+    prescription: row.prescription,
+    mode: row.loggingMode,
+    ...(row.logging ? { logging: row.logging } : {}),
+  }));
+  j.document.results = j.snapshot.exercises.map((row) => ({
+    id: row.id,
+    name: row.name,
+    mode: row.mode,
+    groups: [{ ...j.document.results[0].groups[0], id: randomUUID() }],
+    completed: null,
+    removed: false,
+  }));
+  const server = journalServer(j);
+  const journal = await mountJournal(j);
+  t.after(async () => act(async () => journal.unmount()));
+  for (const screen of [workout, journal]) {
+    const visible = renderedTrainingText(screen);
+    for (const { exercise, prescription, expected } of examples) {
+      const cardLines = visible.split('\n');
+      const start = cardLines.indexOf(exercise);
+      assert(start >= 0, exercise);
+      assert(cardLines.slice(start + 1, start + 5).includes(expected), `${exercise}: ${expected}`);
+      if (prescription !== expected) assert(!visible.includes(prescription));
+    }
+    for (const scenario of [examples[0], examples[2], examples[5], examples[8]]) {
+      assert((await exerciseInfoText(screen, scenario.exercise)).includes(scenario.prescription));
+    }
+  }
+  assert.equal(server.commands.length, 0);
+});
+
 test('saved superset logs independent sets through autosave, reopen and Finish while retaining original completion', async (t) => {
   globalThis.__fitquestSecure.clear();
   const j = journalFixture();
@@ -6268,6 +6415,7 @@ test('ambiguous saved superset opens an inline blank strength editor and never t
   await act(async () => press(screen, 'Log individual exercises'));
   await journalEdit(screen, 'Exercise name', 'Example lift');
   await act(async () => press(screen, 'Add strength exercise'));
+  assert.match(renderedTrainingText(screen), /Example lift\n[\s\S]*No target set/);
   assert.equal(input(screen, 'Example lift · set 1 · Reps').props.value, '');
   assert.equal(input(screen, 'Example lift · set 1 · Weight (lb)').props.value, '');
   assert.equal(server.commands.length, 0);
@@ -8652,6 +8800,7 @@ test('table logging has one column header, short recommendations and inline warm
     );
   });
   t.after(async () => act(async () => warmup.unmount()));
+  assert.match(renderedTrainingText(warmup), /5 min\n/);
   assert.doesNotMatch(renderedTrainingText(warmup), /5 minutes easy movement|set rack safeties/);
   assert.match(await exerciseInfoText(warmup, 'Warm-up'), /5 minutes easy movement/);
 });
