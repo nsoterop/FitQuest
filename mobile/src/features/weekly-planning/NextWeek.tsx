@@ -2,12 +2,12 @@ import { WeeklyScheduleControls } from './WeeklyScheduleControls';
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-import { secureSessionStorage } from '../account/secureSessionStorage';
+import { productDraftStorage } from '../account/productDraftStorage';
 import { operationId } from '../onboarding/onboardingApi';
 import { JournalField } from '../journal/JournalScreen';
 import { Action, Notice, ui } from '../../components/Design';
 import type { TrainingState } from '../training/trainingApi';
-const storage = secureSessionStorage({
+const storage = productDraftStorage({
   getItemAsync: (k) => SecureStore.getItemAsync(k),
   setItemAsync: (k, v) =>
     SecureStore.setItemAsync(k, v, {
@@ -15,6 +15,7 @@ const storage = secureSessionStorage({
     }),
   deleteItemAsync: (k) => SecureStore.deleteItemAsync(k),
 });
+export const clearNextWeekDraft = (userId: string) => storage.removeItem('next-week.' + userId);
 type Draft = { changes: string; operationId: string | null };
 export function NextWeek({
   userId,

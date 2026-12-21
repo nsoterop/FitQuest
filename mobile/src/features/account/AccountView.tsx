@@ -13,6 +13,7 @@ export function AccountView({
   accessToken,
   onBack,
   onSignOut,
+  onReset,
   onSessionEnded,
   onJournal,
 }: {
@@ -21,19 +22,21 @@ export function AccountView({
   accessToken: () => Promise<string>;
   onBack: () => void;
   onSignOut: () => void;
+  onReset: () => void;
   onSessionEnded: () => void;
   onJournal?: () => void;
 }) {
   const { unit } = useWeightUnits();
-  const [view, setView] = useState<'account' | 'profile' | 'signout' | 'sharing' | 'units'>(
-      'account',
-    ),
+  const [view, setView] = useState<
+      'account' | 'profile' | 'signout' | 'reset' | 'sharing' | 'units'
+    >('account'),
     [profile, setProfile] = useState<SavedProfile | null>(null),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(false),
     [retry, setRetry] = useState(0);
   const token = useRef(accessToken);
   const [editing, setEditing] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
   token.current = accessToken;
   const ended = useRef(onSessionEnded);
   ended.current = onSessionEnded;
@@ -121,9 +124,46 @@ export function AccountView({
           <AccountLink label="Sharing permission" onPress={() => setView('sharing')} />
           <View style={ui.divider} />
           <AccountLink label="Sign out" onPress={() => setView('signout')} />
+          <View style={ui.divider} />
+          <AccountLink
+            label="Reset my data"
+            onPress={() => {
+              setAcknowledged(false);
+              setView('reset');
+            }}
+          />
         </>
       ) : view === 'units' ? (
         <WeightUnitSetting />
+      ) : view === 'reset' ? (
+        <>
+          <Text accessibilityRole="header" style={ui.title}>
+            Reset my data?
+          </Text>
+          <Text style={ui.copy}>{email}</Text>
+          <Notice error>This permanently erases your FitQuest data. It cannot be undone.</Notice>
+          <Text style={ui.copy}>
+            Your profile, planning and coaching conversations, saved plans and schedules, workouts
+            and runs, food diary and saved foods, weight history, drafts, preferences, and sharing
+            permissions will be erased.
+          </Text>
+          <Text style={ui.copy}>
+            Your sign-in stays active. Past AI charges and usage limits stay in place.
+          </Text>
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityLabel="I understand this is permanent"
+            accessibilityState={{ checked: acknowledged }}
+            style={[ui.button, ui.secondary]}
+            onPress={() => setAcknowledged((value) => !value)}
+          >
+            <Text style={[ui.buttonText, ui.secondaryText]}>
+              {acknowledged ? '☑' : '☐'} I understand this is permanent
+            </Text>
+          </Pressable>
+          <Action label="Permanently reset my data" disabled={!acknowledged} onPress={onReset} />
+          <Action label="Cancel" secondary onPress={() => setView('account')} />
+        </>
       ) : view === 'signout' ? (
         <>
           <Text accessibilityRole="header" style={ui.title}>

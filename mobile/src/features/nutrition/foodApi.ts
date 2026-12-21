@@ -1,3 +1,4 @@
+import { accountRequestHeaders } from '../account/accountRequestHeaders.ts';
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 import {
@@ -120,7 +121,7 @@ export async function foodRequest<T extends FoodState | FoodOperation>(
     const response = await fetch(url, {
       method: body === undefined ? 'GET' : 'POST',
       signal,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { ...accountRequestHeaders(token), 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (signal.aborted) throw Error();
@@ -151,7 +152,7 @@ export async function libraryRequest<T extends LibraryState | LibraryReceipt>(
     const response = await fetch(url, {
       method: body === undefined ? 'GET' : 'POST',
       signal,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { ...accountRequestHeaders(token), 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (signal.aborted) throw Error();

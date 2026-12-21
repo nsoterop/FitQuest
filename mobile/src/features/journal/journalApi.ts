@@ -1,3 +1,4 @@
+import { accountRequestHeaders } from '../account/accountRequestHeaders.ts';
 import {
   validJournal,
   validJournalCompletions,
@@ -50,7 +51,7 @@ export async function journalRequest<
     const r = await fetch(u.toString(), {
       method: command ? 'POST' : 'GET',
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...accountRequestHeaders(token),
         'X-FitQuest-Logging': '2',
         'X-FitQuest-Run': '1',
         ...(command ? { 'Content-Type': 'application/json' } : {}),

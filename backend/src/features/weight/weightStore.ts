@@ -1,3 +1,4 @@
+import { lockAccountData } from '../account/accountResetStore.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { Account } from '../account/auth.js';
@@ -60,7 +61,7 @@ export function weightStore(pool: Pool) {
         ).rows[0]?.active
       )
         fail('session_ended', 401);
-      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [a.userId]);
+      await lockAccountData(c, a);
       const value = await fn(c);
       await c.query('COMMIT');
       return value;

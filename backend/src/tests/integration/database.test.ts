@@ -1,3 +1,4 @@
+import { verifyAccountResetDatabase } from '../fixtures/accountResetDatabaseFixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -310,6 +311,7 @@ test(
       { rls: true, forced: true },
     );
     await verifyOnboardingDatabase(t, owner, reopened, durable);
+    await verifyAccountResetDatabase(t, owner, reopened, durable);
     await t.test(
       'birthday persistence, age boundaries and legacy writes preserve isolation and grants',
       async () => {

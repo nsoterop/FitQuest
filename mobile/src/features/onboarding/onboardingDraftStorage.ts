@@ -1,9 +1,9 @@
 import { libraryDrafts } from '../nutrition/foodLibraryDraft';
 import * as SecureStore from 'expo-secure-store';
-import { secureSessionStorage } from '../account/secureSessionStorage';
+import { productDraftStorage } from '../account/productDraftStorage';
 import { foodDrafts } from '../nutrition/foodDraft';
 import { onboardingDrafts } from './onboardingDraft';
-const storage = secureSessionStorage({
+const storage = productDraftStorage({
   getItemAsync: (k) => SecureStore.getItemAsync(k),
   setItemAsync: (k, v) =>
     SecureStore.setItemAsync(k, v, {

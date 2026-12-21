@@ -1,3 +1,4 @@
+import { accountRequestHeaders } from './accountRequestHeaders.ts';
 import {
   validPreferences,
   type AccountPreferences,
@@ -30,7 +31,7 @@ export async function preferencesRequest(
     const r = await fetch(url.toString(), {
       method: change ? 'PUT' : 'GET',
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...accountRequestHeaders(token),
         ...(change ? { 'Content-Type': 'application/json' } : {}),
       },
       signal,

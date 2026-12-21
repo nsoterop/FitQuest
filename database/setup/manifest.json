@@ -102,5 +102,9 @@
   {
     "file": "20261220232608_raise_evaluation_cap_to_half_dollar.sql",
     "sha256": "a8934bef6d50120a6b738ce76bb402fe665bb7bab145a8078a29eb8f22e36acb"
+  },
+  {
+    "file": "20261221000805_account_self_service_reset.sql",
+    "sha256": "a961f4aa69383aad25172e003b07765a1e1ed44fd24cb86752efd23efcc225b4"
   }
 ]

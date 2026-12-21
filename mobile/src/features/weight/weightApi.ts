@@ -1,3 +1,4 @@
+import { accountRequestHeaders } from '../account/accountRequestHeaders.ts';
 import {
   validWeightEntry,
   validWeightList,
@@ -43,7 +44,7 @@ export async function weightRequest<T extends WeightEntry | WeightList | WeightR
     const r = await fetch(u.toString(), {
       method: command ? 'POST' : 'GET',
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...accountRequestHeaders(token),
         ...(command ? { 'Content-Type': 'application/json' } : {}),
       },
       body: command ? JSON.stringify(command) : undefined,

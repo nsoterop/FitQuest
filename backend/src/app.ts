@@ -1,3 +1,5 @@
+import type { AccountResetStore } from './features/account/accountResetStore.js';
+import { foodId } from './shared/foodContract.js';
 import { birthdayAge, profileGenders } from './shared/profileBirthday.js';
 import type { AccountRequestGuard } from './features/account/requestLimits.js';
 import type { FoodService } from './features/nutrition/food.js';
@@ -24,6 +26,7 @@ export function buildApp(
   options: {
     store?: ProfileStore;
     accountRequestGuard?: AccountRequestGuard;
+    accountReset?: AccountResetStore;
     verifyAccount?: VerifyAccount;
     onboarding?: OnboardingService;
     planning?: PlanningService;
@@ -91,6 +94,12 @@ export function buildApp(
           .code(503)
           .send({ code: 'unavailable', message: 'Unable to verify request allowance.' });
       }
+    }
+    if (options.accountReset) {
+      const dataVersion = request.headers['x-fitquest-data-version'];
+      if (dataVersion !== undefined && !foodId(dataVersion))
+        return reply.code(400).send({ code: 'invalid_request' });
+      account = { ...account, dataVersion: dataVersion ?? null };
     }
     accounts.set(request, account);
   };
@@ -184,7 +193,9 @@ export function buildApp(
           return reply.code(400).send({ message: 'Enter a valid, nonfuture birthday.' });
         await options.store.save(accounts.get(request)!, { ...request.body, age });
         return { message: 'User Data Saved' };
-      } catch {
+      } catch (error) {
+        if (error instanceof OnboardingError)
+          return reply.code(error.status).send({ code: error.code });
         return reply.code(503).send({ message: 'Unable to save your profile. Please try again.' });
       }
     },
@@ -203,7 +214,9 @@ export function buildApp(
       try {
         if (!options.store) throw new Error('Profile storage unavailable.');
         return { profile: await options.store.read(accounts.get(request)!) };
-      } catch {
+      } catch (error) {
+        if (error instanceof OnboardingError)
+          return reply.code(error.status).send({ code: error.code });
         return reply.code(503).send({ message: 'Unable to load your profile. Please try again.' });
       }
     },
@@ -235,6 +248,45 @@ export function buildApp(
       });
     },
   };
+  if (options.accountReset) {
+    const reset = options.accountReset;
+    app.get('/account/reset', privateRoute, (request) => reset.status(accounts.get(request)!));
+    app.post<{ Body: { operationId: string } }>(
+      '/account/reset/cancel',
+      {
+        ...privateRoute,
+        bodyLimit: 512,
+        schema: {
+          body: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['operationId'],
+            properties: { operationId: { type: 'string', format: 'uuid' } },
+          },
+        },
+      },
+      (request) => reset.cancel(accounts.get(request)!, request.body.operationId),
+    );
+    app.post<{ Body: { operationId: string; acknowledged: true } }>(
+      '/account/reset',
+      {
+        ...privateRoute,
+        bodyLimit: 512,
+        schema: {
+          body: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['operationId', 'acknowledged'],
+            properties: {
+              operationId: { type: 'string', format: 'uuid' },
+              acknowledged: { const: true },
+            },
+          },
+        },
+      },
+      (request) => reset.reset(accounts.get(request)!, request.body.operationId),
+    );
+  }
   if (options.coaching) {
     const coaching = options.coaching;
     const commandFields: [CoachingCommand['kind'], Record<string, unknown>][] = [

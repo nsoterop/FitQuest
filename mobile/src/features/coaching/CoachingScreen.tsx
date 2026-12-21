@@ -1,3 +1,4 @@
+import { accountRequestHeaders } from '../account/accountRequestHeaders.ts';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Text, TextInput, View } from 'react-native';
 import { Action, Notice, Page, ui } from '../../components/Design';
@@ -60,7 +61,7 @@ async function request(path: string, token: string, signal: AbortSignal, body?: 
   const response = await fetch(url.toString(), {
     signal,
     method: body === undefined ? 'GET' : 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    headers: { ...accountRequestHeaders(token), 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (response.status === 401) throw new CoachingError('session_ended');

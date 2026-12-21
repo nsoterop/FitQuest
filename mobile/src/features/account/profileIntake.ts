@@ -1,3 +1,4 @@
+import { accountRequestHeaders } from './accountRequestHeaders.ts';
 import { convertWeight, weightNumber, type WeightUnit } from './weightUnits.ts';
 import { birthdayAge, profileGenders } from '../../../../backend/src/shared/profileBirthday.ts';
 export type IntakeFields = {
@@ -98,7 +99,7 @@ export async function submitIntake(
     if (!token) return { error: 'Sign in to save your profile.' };
     const response = await fetcher(url.toString(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', ...accountRequestHeaders(token) },
       body: JSON.stringify(payload),
       signal,
     });
@@ -166,7 +167,7 @@ export async function loadProfile(
     url.hash = '';
     if (!token || signal.aborted) throw new Error();
     const response = await fetcher(url.toString(), {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { ...accountRequestHeaders(token) },
       signal,
     });
     if (signal.aborted) throw new Error();

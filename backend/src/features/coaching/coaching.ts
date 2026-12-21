@@ -1,3 +1,4 @@
+import { lockAccountData } from '../account/accountResetStore.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { reserveAI } from '../../ai/allowance.js';
@@ -36,6 +37,7 @@ export function coachingService(
     options: {
       readOnly?: boolean;
       settlement?: boolean;
+      versioned?: boolean;
     } = {},
   ) {
     const client = await pool.connect();
@@ -52,10 +54,8 @@ export function coachingService(
         ).rows[0]?.active
       )
         throw new OnboardingError(401, 'session_ended');
-      if (!options.readOnly)
-        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
-          account.userId,
-        ]);
+      if (!options.readOnly || account.dataVersion !== undefined)
+        await lockAccountData(client, account, !options.settlement || options.versioned === true);
       const value = await run(client);
       await client.query('COMMIT');
       return value;
@@ -386,7 +386,7 @@ export function coachingService(
           await save(client, account, draft);
           return { draft: view(draft) };
         },
-        { settlement: true },
+        { settlement: true, versioned: true },
       );
       if (
         !live ||

@@ -1,5 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
-import { secureSessionStorage } from '../account/secureSessionStorage';
+import { productDraftStorage } from '../account/productDraftStorage';
 import type {
   WeightCommand,
   WeightMeasurement,
@@ -13,7 +13,7 @@ export type WeightDraft = {
   revision: number | null;
   pending: WeightCommand | null;
 };
-const storage = secureSessionStorage({
+const storage = productDraftStorage({
   getItemAsync: (k) => SecureStore.getItemAsync(k),
   setItemAsync: (k, v) =>
     SecureStore.setItemAsync(k, v, {
@@ -23,6 +23,7 @@ const storage = secureSessionStorage({
 });
 // Deliberately separate from onboarding/sign-out cleanup. No expiry.
 export const privateWeightDrafts = {
+  clear: (userId: string) => storage.removeItem('body-weight.' + userId),
   async read(userId: string): Promise<WeightDraft | null> {
     const raw = await storage.getItem('body-weight.' + userId);
     if (!raw) return null;

@@ -1,4 +1,4 @@
-import * as SecureStore from 'expo-secure-store';
+import { weightPreferenceCache } from './productDraftStorage';
 import { validPreferences } from '../../../../backend/src/shared/accountPreferences';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Text, View } from 'react-native';
@@ -55,9 +55,7 @@ export function WeightUnitsProvider({
       if (live.current && !c.signal.aborted) {
         current.current = next;
         setSaved(next);
-        await SecureStore.setItemAsync('weight-preferences.' + userId, JSON.stringify(next), {
-          keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-        });
+        await weightPreferenceCache.write(userId, JSON.stringify(next));
       }
     } catch (e) {
       if (live.current) {
@@ -75,7 +73,7 @@ export function WeightUnitsProvider({
     live.current = true;
     void (async () => {
       try {
-        const raw = await SecureStore.getItemAsync('weight-preferences.' + userId);
+        const raw = await weightPreferenceCache.read(userId);
         const cached: unknown = raw ? JSON.parse(raw) : null;
         if (live.current && !current.current && validPreferences(cached)) {
           current.current = cached;

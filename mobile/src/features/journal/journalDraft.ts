@@ -55,6 +55,11 @@ export function journalDrafts(storage: ReturnType<typeof secureSessionStorage>) 
     return d as JournalDraft;
   }
   return {
+    clear: (u: string) =>
+      run(async () => {
+        for (const k of await ids(u)) await storage.removeItem(key(u, k));
+        await storage.removeItem(index(u));
+      }),
     list: (u: string) =>
       run(async () => {
         const a = await ids(u),

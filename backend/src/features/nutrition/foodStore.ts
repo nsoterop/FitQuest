@@ -1,3 +1,4 @@
+import { lockAccountData } from '../account/accountResetStore.js';
 import { reserveAI } from '../../ai/allowance.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -135,7 +136,7 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
         ).rows[0]?.active
       )
         fail('session_ended', 401);
-      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [a.userId]);
+      await lockAccountData(c, a, session);
       const out = await fn(c);
       await c.query('COMMIT');
       return out;

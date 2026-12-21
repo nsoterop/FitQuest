@@ -1,3 +1,4 @@
+import { accountResetStore } from './features/account/accountResetStore.js';
 import { preferencesStore } from './features/account/preferencesStore.js';
 import { accountRequestGuard } from './features/account/requestLimits.js';
 import { weeklyScheduler } from './features/weekly-planning/weeklyScheduler.js';
@@ -54,6 +55,7 @@ const app = buildApp(
   {
     store: postgresProfileStore(pool),
     accountRequestGuard: accountRequestGuard(pool),
+    accountReset: accountResetStore(pool),
     verifyAccount: supabaseVerifier(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY),
     preferences: preferencesStore(pool),
     weight: weightStore(pool),

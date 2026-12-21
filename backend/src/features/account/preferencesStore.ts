@@ -1,3 +1,4 @@
+import { lockAccountData } from './accountResetStore.js';
 import type { Pool, PoolClient } from 'pg';
 import type { Account } from './auth.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
@@ -21,6 +22,7 @@ export function preferencesStore(pool: Pool) {
         ).rows[0]?.active
       )
         throw new OnboardingError(401, 'session_ended');
+      await lockAccountData(c, a);
       const value = await fn(c);
       await c.query('COMMIT');
       return value;
@@ -47,7 +49,6 @@ export function preferencesStore(pool: Pool) {
     save(a: Account, change: PreferencesChange) {
       if (!validPreferencesChange(change)) throw new OnboardingError(400, 'invalid_request');
       return tx(a, async (c) => {
-        await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [a.userId]);
         const current = await read(c, a);
         if (current.revision !== change.expectedRevision)
           throw new OnboardingError(409, 'preferences_changed');

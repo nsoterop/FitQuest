@@ -1,3 +1,4 @@
+import { accountRequestHeaders } from '../account/accountRequestHeaders.ts';
 import {
   validWeeklySchedule,
   type WeeklySchedule,
@@ -742,7 +743,7 @@ export async function trainingRequest(
       method,
       signal,
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...accountRequestHeaders(token),
         'Content-Type': 'application/json',
         'X-FitQuest-Logging': '2',
       },
@@ -800,7 +801,7 @@ export async function nutritionTargetRequest(
     const response = await fetch(base.toString(), {
       method: 'GET',
       signal,
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { ...accountRequestHeaders(token) },
     });
     if (signal.aborted) throw Error();
     if (response.status === 401) throw new TrainingError('session_ended');

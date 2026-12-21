@@ -1,3 +1,4 @@
+import { lockAccountData } from '../account/accountResetStore.js';
 import { reserveAI } from '../../ai/allowance.js';
 import { checkedIntake } from './fixedIntake.js';
 import { safeDiagnostic, type ProviderDiagnostic } from '../../ai/providerDiagnostics.js';
@@ -105,7 +106,7 @@ export function postgresOnboardingStore(pool: Pool) {
       )
         throw new OnboardingError(401, 'session_ended');
       // Same lock order as planning: account, then conversation/summary/profile rows.
-      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [account.userId]);
+      await lockAccountData(c, account, verifySession);
       const result = await operation(c);
       await c.query('COMMIT');
       return result;

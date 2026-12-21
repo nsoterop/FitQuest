@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
-export type Account = { userId: string; sessionId: string };
+export type Account = { userId: string; sessionId: string; dataVersion?: string | null };
 export type VerifyAccount = (token: string) => Promise<Account | null>;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

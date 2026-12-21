@@ -1,8 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
-import { secureSessionStorage } from '../account/secureSessionStorage';
+import { productDraftStorage } from '../account/productDraftStorage';
 import { journalDrafts } from './journalDraft';
 export const privateJournalDrafts = journalDrafts(
-  secureSessionStorage(
+  productDraftStorage(
     {
       getItemAsync: (k) => SecureStore.getItemAsync(k),
       setItemAsync: (k, v) =>

@@ -1,3 +1,4 @@
+import { accountRequestHeaders } from '../account/accountRequestHeaders.ts';
 export type RecoveryRequest = { summaryRevision: number; planId: string; target: string };
 export type UnderstandingItem = {
   id: string;
@@ -194,7 +195,7 @@ export async function onboardingRequest(
     const response = await fetcher(url.toString(), {
       method,
       signal,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { ...accountRequestHeaders(token), 'Content-Type': 'application/json' },
       ...(method === 'POST'
         ? {
             body: JSON.stringify(

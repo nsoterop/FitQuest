@@ -1,3 +1,4 @@
+import { lockAccountData } from '../account/accountResetStore.js';
 import { reserveAI } from '../../ai/allowance.js';
 import { scheduledDates } from '../weekly-planning/weeklySchedule.js';
 import { weeklyScheduleVersion } from '../../shared/weeklyScheduleContract.js';
@@ -131,7 +132,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
         ).rows[0]?.active
       )
         throw new OnboardingError(401, 'session_ended');
-      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [a.userId]);
+      await lockAccountData(c, a, session);
       const value = await fn(c);
       await c.query('COMMIT');
       return value;

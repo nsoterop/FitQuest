@@ -1,3 +1,4 @@
+import { AccountDataGate } from './AccountDataGate';
 import { WeightUnitsProvider } from './WeightUnitPreference';
 import { JournalHistory } from '../journal/JournalScreen';
 import { useEffect, useRef, useState } from 'react';
@@ -38,6 +39,7 @@ export function AccountPanel() {
   const current = useRef<Session | null>(null);
   const hidden = useRef(false);
   const draftAccount = useRef<string | null>(null);
+  const draftScope = useRef<string | null>(null);
   const retryVerification = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -58,7 +60,8 @@ export function AccountPanel() {
         setSession(null);
         setReady(false);
         try {
-          await privateDrafts.clear(draftAccount.current);
+          await privateDrafts.clear(draftScope.current ?? draftAccount.current);
+          draftScope.current = null;
           draftAccount.current = null;
         } catch {
           hidden.current = true;
@@ -252,7 +255,8 @@ export function AccountPanel() {
     // Hide/unmount profile immediately, including when remote sign-out fails.
     try {
       if (draftAccount.current) {
-        await privateDrafts.clear(draftAccount.current);
+        await privateDrafts.clear(draftScope.current ?? draftAccount.current);
+        draftScope.current = null;
         draftAccount.current = null;
       }
       const { error } = await supabase.auth.signOut({ scope: 'local' });
@@ -325,53 +329,70 @@ export function AccountPanel() {
     );
   if (session)
     return (
-      <WeightUnitsProvider
+      <AccountDataGate
         key={session.user.id}
         userId={session.user.id}
         accessToken={() => accessToken(session.user.id)}
         onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
+        onScope={(id, changed) => {
+          draftScope.current = id;
+          if (changed) {
+            setAccountOpen(false);
+            setJournalOpen(false);
+          }
+        }}
       >
-        {journalOpen ? (
-          <JournalHistory
-            userId={session.user.id}
-            accessToken={() => accessToken(session.user.id)}
-            onBack={() => setJournalOpen(false)}
+        {(scope) => (
+          <WeightUnitsProvider
+            key={scope.id}
+            userId={scope.id}
+            accessToken={scope.accessToken}
             onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
-          />
-        ) : (
-          <View style={ui.screen}>
-            <View
-              style={accountOpen ? { display: 'none' } : ui.screen}
-              accessibilityElementsHidden={accountOpen}
-              importantForAccessibility={accountOpen ? 'no-hide-descendants' : 'auto'}
-            >
-              <ProfileIntakeForm
-                trainingRefresh={trainingRefresh}
-                key={session.user.id}
-                userId={session.user.id}
-                accessToken={() => accessToken(session.user.id)}
-                onAccount={() => setAccountOpen(true)}
+          >
+            {journalOpen ? (
+              <JournalHistory
+                userId={scope.id}
+                accessToken={scope.accessToken}
+                onBack={() => setJournalOpen(false)}
                 onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
               />
-            </View>
-            {accountOpen && (
-              <AccountView
-                userId={session.user.id}
-                onJournal={() => setJournalOpen(true)}
-                key={session.user.id}
-                email={session.user.email ?? ''}
-                accessToken={() => accessToken(session.user.id)}
-                onBack={() => {
-                  setAccountOpen(false);
-                  setTrainingRefresh((n) => n + 1);
-                }}
-                onSignOut={() => void signOut()}
-                onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
-              />
+            ) : (
+              <View style={ui.screen}>
+                <View
+                  style={accountOpen ? { display: 'none' } : ui.screen}
+                  accessibilityElementsHidden={accountOpen}
+                  importantForAccessibility={accountOpen ? 'no-hide-descendants' : 'auto'}
+                >
+                  <ProfileIntakeForm
+                    trainingRefresh={trainingRefresh}
+                    key={scope.id}
+                    userId={scope.id}
+                    accessToken={scope.accessToken}
+                    onAccount={() => setAccountOpen(true)}
+                    onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
+                  />
+                </View>
+                {accountOpen && (
+                  <AccountView
+                    userId={scope.id}
+                    onJournal={() => setJournalOpen(true)}
+                    key={scope.id}
+                    email={session.user.email ?? ''}
+                    accessToken={scope.accessToken}
+                    onBack={() => {
+                      setAccountOpen(false);
+                      setTrainingRefresh((n) => n + 1);
+                    }}
+                    onSignOut={() => void signOut()}
+                    onReset={scope.reset}
+                    onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
+                  />
+                )}
+              </View>
             )}
-          </View>
+          </WeightUnitsProvider>
         )}
-      </WeightUnitsProvider>
+      </AccountDataGate>
     );
   if (confirmation)
     return (

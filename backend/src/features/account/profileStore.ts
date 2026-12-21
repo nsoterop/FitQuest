@@ -1,3 +1,4 @@
+import { lockAccountData } from './accountResetStore.js';
 import { Pool, type PoolClient } from 'pg';
 import { fileURLToPath } from 'node:url';
 import type { Account } from './auth.js';
@@ -70,6 +71,7 @@ export function postgresProfileStore(pool: Pool): ProfileStore {
     async save(account, profile) {
       await ownedTransaction(account, async (client) => {
         if (!(await sessionActiveInTransaction(account, client))) throw new Error('Session ended.');
+        await lockAccountData(client, account);
         await client.query(
           `INSERT INTO fitquest.profiles
           (user_id, first_name, last_name, height_inches, age, weight_lb, gender, birthday, age_captured_at, updated_at)
@@ -94,6 +96,7 @@ export function postgresProfileStore(pool: Pool): ProfileStore {
     async read(account) {
       return ownedTransaction(account, async (client) => {
         if (!(await sessionActiveInTransaction(account, client))) throw new Error('Session ended.');
+        await lockAccountData(client, account);
         const result = await client.query(
           "SELECT *,fitquest.profile_age(age,birthday) AS current_age,to_char(birthday,'YYYY-MM-DD') AS birthday_date FROM fitquest.profiles WHERE user_id=$1",
           [account.userId],

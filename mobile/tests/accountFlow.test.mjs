@@ -20,6 +20,11 @@ let preferenceHandler = async (_url, options) => ({
     revision: options?.body ? 1 : 0,
   }),
 });
+let resetHandler = async () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ dataVersion: null, operationId: null }),
+});
 let flowFetch = globalThis.fetch;
 Object.defineProperty(globalThis, 'fetch', {
   configurable: true,
@@ -28,7 +33,9 @@ Object.defineProperty(globalThis, 'fetch', {
     return async (url, options) =>
       String(url).endsWith('/account-preferences')
         ? preferenceHandler(url, options)
-        : implementation(url, options);
+        : /\/account\/reset(?:\/cancel)?$/.test(String(url))
+          ? resetHandler(url, options)
+          : implementation(url, options);
   },
   set: (fn) => {
     flowFetch = fn;
@@ -9183,4 +9190,185 @@ test('an expired saved food candidate preserves the original message instead of 
   assert.match(text(screen), /conversation expired/);
   assert.equal(input(screen, 'What I ate').props.value, pending.message);
   assert.equal((await privateFoodDrafts.read('alice')).message, pending.message);
+});
+
+test('self-service reset confirms after a lost reply and reloads the signed-in profile with a new version', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const owner = { ...alice, user: { ...alice.user, id: 'reset-success' } };
+  resetAuth(owner);
+  const resetRequests = [];
+  const version = randomUUID();
+  let completed = null;
+  const reply = (value) => ({ ok: true, status: 200, json: async () => value });
+  resetHandler = async (_url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer alice-token');
+    if (options.method === 'POST') {
+      resetRequests.push(JSON.parse(options.body));
+      completed = resetRequests[0].operationId;
+      throw Error('Synthetic lost reply after commit');
+    }
+    return reply({ dataVersion: completed ? version : null, operationId: completed });
+  };
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, headers: options.headers });
+    return reply(
+      url.endsWith('/profile')
+        ? { profile: completed ? null : payload }
+        : { summary: null, plans: [] },
+    );
+  };
+  const screen = await mount();
+  t.after(async () => {
+    resetHandler = async () => reply({ dataVersion: null, operationId: null });
+    await act(async () => screen.unmount());
+  });
+  await privateDrafts.write(owner.user.id, {
+    conversationId: null,
+    pending: null,
+    text: 'Draft before reset',
+    savedAt: Date.now(),
+  });
+  await act(async () => press(screen, 'Account'));
+  await act(async () => press(screen, 'Reset my data'));
+  assert.equal(input(screen, 'Permanently reset my data').props.disabled, true);
+  await act(async () => press(screen, 'I understand this is permanent'));
+  await act(async () => {
+    press(screen, 'Permanently reset my data');
+    await flush();
+  });
+  await act(flush);
+  assert.equal(resetRequests.length, 1);
+  assert.equal(resetRequests[0].acknowledged, true);
+  assert.equal(session.user.id, owner.user.id);
+  assert.equal(await privateDrafts.read(owner.user.id), null);
+  assert.ok(
+    requests.some(
+      ({ url, headers }) =>
+        url.endsWith('/profile') &&
+        headers.Authorization === 'Bearer alice-token' &&
+        headers['X-FitQuest-Data-Version'] === version,
+    ),
+  );
+  assert.ok(text(screen).includes('Start with you.'));
+  assert.ok(text(screen).includes('Account data reset.'));
+});
+
+test('an uncertain reset is checked without replay, can be cancelled and preserves unsubmitted drafts', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const owner = { ...alice, user: { ...alice.user, id: 'reset-cancel' } };
+  resetAuth(owner);
+  let submitted = 0;
+  let cancelled = 0;
+  let requestId;
+  let offline = false;
+  const reply = (value) => ({ ok: true, status: 200, json: async () => value });
+  resetHandler = async (url, options) => {
+    if (offline) throw Error('Offline');
+    if (url.endsWith('/cancel')) {
+      cancelled++;
+      assert.equal(JSON.parse(options.body).operationId, requestId);
+    } else if (options.method === 'POST') {
+      submitted++;
+      requestId = JSON.parse(options.body).operationId;
+      throw Error('Synthetic unconfirmed request');
+    }
+    return reply({ dataVersion: null, operationId: null });
+  };
+  globalThis.fetch = async (url) =>
+    reply(url.endsWith('/profile') ? { profile: payload } : { summary: null, plans: [] });
+  const screen = await mount();
+  t.after(async () => {
+    resetHandler = async () => reply({ dataVersion: null, operationId: null });
+    await act(async () => screen.unmount());
+  });
+  await act(async () => press(screen, 'Account'));
+  await act(async () => press(screen, 'Reset my data'));
+  await act(async () => press(screen, 'I understand this is permanent'));
+  await privateDrafts.write(owner.user.id, {
+    conversationId: null,
+    pending: null,
+    text: 'Keep this draft',
+    savedAt: Date.now(),
+  });
+  await act(async () => {
+    press(screen, 'Permanently reset my data');
+    await flush();
+  });
+  await act(async () => {
+    press(screen, 'Check status');
+    await flush();
+  });
+  assert.equal(submitted, 1);
+  await act(async () => {
+    press(screen, 'Cancel pending reset');
+    await flush();
+  });
+  assert.equal(cancelled, 1);
+  assert.equal(submitted, 1);
+  assert.equal((await privateDrafts.read(owner.user.id)).text, 'Keep this draft');
+  offline = true;
+  await act(async () => {
+    for (const listener of globalThis.__fitquestAppStateListeners) listener('active');
+    await flush();
+  });
+  assert.ok(text(screen).includes('Couldn’t verify reset status'));
+  assert.ok(screen.root.findAllByProps({ accessibilityElementsHidden: true }).length > 0);
+  assert.equal((await privateDrafts.read(owner.user.id)).text, 'Keep this draft');
+  offline = false;
+  await act(async () => {
+    press(screen, 'Check status');
+    await flush();
+  });
+  assert.equal(session.user.id, owner.user.id);
+  assert.equal((await privateDrafts.read(owner.user.id)).text, 'Keep this draft');
+});
+
+test('an unchanged foreground check lets callers keep their original credential after verification', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { AccountDataGate } = await import('../src/features/account/AccountDataGate.tsx');
+  const initial = {
+    ok: true,
+    status: 200,
+    json: async () => ({ dataVersion: null, operationId: null }),
+  };
+  resetHandler = async () => initial;
+  let scope;
+  const screen = await mount(() =>
+    React.createElement(AccountDataGate, {
+      userId: 'resume-user',
+      accessToken: async () => 'same-token',
+      onSessionEnded() {},
+      onScope() {},
+      children: (value) => {
+        scope = value;
+        return React.createElement('View');
+      },
+    }),
+  );
+  t.after(async () => {
+    resetHandler = async () => initial;
+    await act(async () => screen.unmount());
+  });
+  let releaseStatus;
+  resetHandler = async () =>
+    new Promise((resolve) => {
+      releaseStatus = resolve;
+    });
+  let waiting;
+  let resolved = false;
+  await act(async () => {
+    for (const listener of globalThis.__fitquestAppStateListeners) listener('active');
+    waiting = scope.accessToken().then((token) => {
+      resolved = true;
+      return token;
+    });
+    await flush();
+  });
+  assert.equal(resolved, false);
+  await act(async () => {
+    releaseStatus(initial);
+    await flush();
+  });
+  assert.equal(await waiting, 'same-token');
 });
