@@ -95,6 +95,7 @@ function AccountProfileForm({
   const [coaching, setCoaching] = useState(false);
   const [coachingAvailable, setCoachingAvailable] = useState(false);
   const [coachingWeek, setCoachingWeek] = useState(false);
+  const [coachingPlanId, setCoachingPlanId] = useState<string>();
   const [onboardingNotice, setOnboardingNotice] = useState('');
   const [training, setTraining] = useState(false);
   const [initialTraining, setInitialTraining] = useState<TrainingState | undefined>();
@@ -312,9 +313,10 @@ function AccountProfileForm({
             setCoaching(false);
             if (!training) setOnboarding(true);
           }}
-          onReview={() => {
+          onReview={(state, planId) => {
             setCoaching(false);
-            setInitialTraining(undefined);
+            setInitialTraining(state);
+            setCoachingPlanId(planId);
             setGenerateOnOpen(false);
             setCoachingWeek(true);
             setTraining(true);
@@ -333,6 +335,7 @@ function AccountProfileForm({
           generateOnOpen={generateOnOpen}
           initialState={initialTraining}
           initialTab={coachingWeek ? 'week' : undefined}
+          initialPlanId={coachingWeek ? coachingPlanId : undefined}
           onCoaching={
             coachingAvailable
               ? () => {

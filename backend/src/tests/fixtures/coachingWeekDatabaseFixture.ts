@@ -82,7 +82,7 @@ export async function verifyCoachingWeekDatabase(
         throw error;
       }
       const proposal = 'Alternate strength days with short runs and recovery.';
-      const correction = 'Keep strength sessions short and put the easy run first.';
+      const correction = 'Limit strength sessions to 30 minutes each and put the easy run first.';
       const revisedProposal = 'Keep lower-body strength short and run before the Monday lift.';
       const weekText = [
         '### Monday — AM easy run',
@@ -101,7 +101,11 @@ export async function verifyCoachingWeekDatabase(
       ].join('\n');
       const facts: TrainingSummary = [
         { category: 'goals', text: 'Build trail endurance.', origin: 'model_inference' },
-        { category: 'availability', text: 'Two sessions can be split.', origin: 'model_inference' },
+        {
+          category: 'availability',
+          text: 'Strength sessions must be at most 30 minutes each. Two sessions can be split.',
+          origin: 'model_inference',
+        },
         ...(['equipment', 'experience', 'limitations'] as const).map((category) => ({
           category,
           text: 'Unknown',
@@ -112,7 +116,7 @@ export async function verifyCoachingWeekDatabase(
       const usage = { input: 5, output: 8, cached: 0, cacheWrite: 0 };
       const costs: (typeof usage)[] = [];
       const conversationInstructions =
-        "Keep your responses concise, clear and easy to scan. When proposing a plan, focus on the weekly schedule and workout types. Save detailed exercises, explanations and additional advice for when they're requested.";
+        "Keep your responses concise, clear and easy to scan. When proposing a plan, focus on the weekly schedule and workout types. Save detailed exercises, explanations and additional advice for when they're requested. Treat any workout time limit as start-to-finish, including warm-up, rest, transitions and cooldown.";
       let finishReply: (result: ProviderResult) => void = () => {};
       let startReply: () => void = () => {};
       const started = new Promise<void>((resolve) => {
@@ -174,14 +178,24 @@ export async function verifyCoachingWeekDatabase(
             ]);
             assert.match(wire.input[4].content, new RegExp(dates[0]!));
             assert.match(wire.input[4].content, new RegExp(dates[6]!));
-            assert.equal(wire.instructions, undefined);
+            assert.match(wire.instructions, /per session or for the whole day/);
+            assert.match(
+              wire.instructions,
+              /warm-up and any ramp-up sets, work sets, realistic rests, equipment setup and transitions/,
+            );
+            assert.match(wire.instructions, /reduce sets or accessories first/);
+            assert.notEqual(wire.instructions, conversationInstructions);
             assert.equal(wire.text, undefined);
             return { rawText: weekText, usage };
           }
           assert.equal(wire.text.format.name, 'coaching_week_v1');
           assert.equal(JSON.parse(wire.input).text, weekText);
+          assert.equal(JSON.parse(wire.input).reports.at(-1), correction);
           assert.equal(typeof wire.instructions, 'string');
           assert.equal(wire.instructions.includes(conversationInstructions), false);
+          assert.match(wire.instructions, /Never replan/);
+          assert.match(wire.instructions, /retain any explicit time limit from the user reports/);
+          assert.doesNotMatch(wire.instructions, /reduce sets or accessories/);
           if (formatFails) return { failure: 'incomplete', usage };
           const session = (
             title: string,
@@ -379,17 +393,39 @@ export async function verifyCoachingWeekDatabase(
             [account.userId],
           )
         ).rows[0].coaching_source;
-        const continuation = JSON.parse(
-          prepareDocument(provider, {
-            kind: 'week',
-            dates,
-            summary: facts,
-            coachingPlan: source.plan,
-            profile: { age: 36, heightInches: 70, weightLb: 165 },
-          }).body,
-        );
-        assert.equal(JSON.parse(continuation.input).coachingPlan, revisedProposal);
-        assert.equal(JSON.parse(continuation.input).answers, undefined);
+        const continuationInput = {
+          kind: 'week' as const,
+          dates,
+          summary: facts,
+          coachingPlan: source.plan,
+          profile: { age: 36, heightInches: 70, weightLb: 165 },
+        };
+        const savedWeek = (await planning.read(account)).plans[0]!.documentPlan!;
+        for (const input of [
+          continuationInput,
+          {
+            ...continuationInput,
+            documentReview: {
+              plan: savedWeek,
+              feedback: 'Keep strength sessions under 25 minutes now.',
+            },
+          },
+        ]) {
+          const wire = JSON.parse(prepareDocument(provider, input).body);
+          const data = JSON.parse(wire.input);
+          assert.equal(data.coachingPlan, revisedProposal);
+          assert.equal(data.answers, undefined);
+          assert.match(
+            data.facts.find((fact: { category: string }) => fact.category === 'availability').text,
+            /30 minutes each/,
+          );
+          assert.equal(
+            data.review?.feedback,
+            'documentReview' in input ? input.documentReview.feedback : undefined,
+          );
+          assert.match(wire.instructions, /equipment setup and transitions/);
+          assert.match(wire.instructions, /Keep requested activities/);
+        }
         assert.equal(
           (await post('consent', { ...consent, granted: false })).json().draft.sharing,
           false,

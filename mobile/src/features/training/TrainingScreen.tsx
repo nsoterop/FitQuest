@@ -57,6 +57,7 @@ const calendarDate = (date: string) =>
 type TrainingProps = {
   initialState?: TrainingState;
   initialTab?: MainTab;
+  initialPlanId?: string;
   onAccount?: () => void;
   userId: string;
   accessToken: () => Promise<string>;
@@ -73,6 +74,7 @@ export function TrainingScreen(props: TrainingProps) {
 function AccountTrainingScreen({
   initialState,
   initialTab,
+  initialPlanId,
   onAccount,
   userId,
   accessToken,
@@ -86,7 +88,7 @@ function AccountTrainingScreen({
   const [state, setState] = useState<TrainingState | null>(initialState ?? null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [selected, setSelected] = useState(''),
+    [selected, setSelected] = useState(initialPlanId ?? ''),
     [feedback, setFeedback] = useState('');
   const alive = useRef(true),
     pending = useRef<AbortController | null>(null),

@@ -16,6 +16,7 @@ import { CompleteValidationError } from './planDiagnostics.js';
 import type { PlanningInput } from './planningDomain.js';
 import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
 import { weeklyLimits } from './weeklyPlanning.js';
+import { sessionTimeGuidance } from './sessionTimeGuidance.js';
 const object = (properties: Record<string, unknown>) => ({
   type: 'object',
   additionalProperties: false,
@@ -183,6 +184,7 @@ export function prepareDocument(provider: OnboardingProvider, input: PlanningInp
     ...(input.coachingPlan
       ? [
           'Continue from the reviewed coaching plan and current reported constraints. Newer facts and explicit feedback take precedence over earlier assumptions.',
+          sessionTimeGuidance,
         ]
       : []),
     nutritionRequest,

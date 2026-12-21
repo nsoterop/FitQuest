@@ -4,6 +4,7 @@ import { OnboardingError } from '../onboarding/onboardingError.js';
 import { checkDocument, documentSchema, loggingInstruction } from '../planning/documentPlanning.js';
 import { checkedSummary, summaryCategories } from '../planning/trainingSummary.js';
 import { athleteDataPolicy } from '../../ai/athleteDataPolicy.js';
+import { sessionTimeGuidance } from '../planning/sessionTimeGuidance.js';
 
 function object(properties: Record<string, unknown>) {
   return {
@@ -31,7 +32,7 @@ const schema = object({
 
 type FormatSource = { dates: string[]; text: string; reports: string[] };
 const conversationInstructions =
-  "Keep your responses concise, clear and easy to scan. When proposing a plan, focus on the weekly schedule and workout types. Save detailed exercises, explanations and additional advice for when they're requested.";
+  "Keep your responses concise, clear and easy to scan. When proposing a plan, focus on the weekly schedule and workout types. Save detailed exercises, explanations and additional advice for when they're requested. Treat any workout time limit as start-to-finish, including warm-up, rest, transitions and cooldown.";
 
 export function prepareCoaching(
   provider: OnboardingProvider,
@@ -52,13 +53,14 @@ export function prepareCoaching(
           instructions: [
             athleteDataPolicy,
             'You only format a saved week. Use the seven provided dates in order. Preserve every session, workout order, rest day, exercise and dose. Never replan, add options, supply missing numbers, or add nutrition. Copy exercise names and dose wording faithfully. Combine related table cells, including rest and effort, into the prescription. Preserve both sessions of a split day and distinguish optional recovery from a rest day with no planned session.',
+            'Preserve stated session timing and durations. In the availability facts, retain any explicit time limit from the user reports, including whether it applies per session or per day.',
             loggingInstruction,
             'Separately summarize user-reported constraints in facts, covering goals, availability, equipment, experience and limitations. Mark facts model_inference when summarized from reports and unknown when missing. Do not assume or invent facts.',
           ].join('\n'),
           text: { format: { type: 'json_schema', name: coachingFormatName, schema, strict: true } },
           input: JSON.stringify(format),
         }
-      : { input, ...(kind === 'send' ? { instructions: conversationInstructions } : {}) }),
+      : { input, instructions: kind === 'send' ? conversationInstructions : sessionTimeGuidance }),
   });
   const bytes = Buffer.byteLength(body);
   if (bytes > 48_000) throw new OnboardingError(422, 'context_limit');
