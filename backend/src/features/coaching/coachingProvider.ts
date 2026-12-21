@@ -4,7 +4,7 @@ import { OnboardingError } from '../onboarding/onboardingError.js';
 import { checkDocument, documentSchema, loggingInstruction } from '../planning/documentPlanning.js';
 import { checkedSummary, summaryCategories } from '../planning/trainingSummary.js';
 import { athleteDataPolicy } from '../../ai/athleteDataPolicy.js';
-import { sessionTimeGuidance } from '../planning/sessionTimeGuidance.js';
+import { mainWorkoutScope, sessionTimeGuidance } from '../planning/sessionTimeGuidance.js';
 
 function object(properties: Record<string, unknown>) {
   return {
@@ -30,9 +30,29 @@ const schema = object({
   },
 });
 
-type FormatSource = { dates: string[]; text: string; reports: string[] };
-const conversationInstructions =
-  "Keep your responses concise, clear and easy to scan. When proposing a plan, focus on the weekly schedule and workout types. Save detailed exercises, explanations and additional advice for when they're requested. Treat any workout time limit as start-to-finish, including warm-up, rest, transitions and cooldown.";
+type FormatSource = { dates: string[]; text: string; reports: string[]; workoutExtras?: string };
+export const coachingReplyName = 'coaching_reply_v2';
+const replySchema = object({
+  clarification: { type: ['string', 'null'] },
+  plan: { type: ['string', 'null'] },
+});
+
+const conversationInstructions = [
+  'If a missing fact could materially change the plan and cannot reasonably be assumed, ask only the focused questions needed now. Put them in clarification and set plan to null. Never combine questions and a plan. Do not introduce a questionnaire or confirmation when the information is sufficient.',
+  'Once enough is known, set clarification to null and put the proposal in plan. Start with a brief summary and why it fits the athlete’s goals, then give only the plan. Focus on the weekly schedule and workout types, and include exercise detail only if requested. Do not end with questions or offers.',
+  mainWorkoutScope,
+].join('\n');
+
+export function coachingReply(value: unknown) {
+  if (!value || typeof value !== 'object') throw new OnboardingError(422, 'invalid_coaching_reply');
+  const { clarification, plan } = value as { clarification: unknown; plan: unknown };
+  const hasClarification = typeof clarification === 'string' && !!clarification.trim();
+  const isPlan = clarification === null && typeof plan === 'string' && !/[?？]/.test(plan);
+  const text = hasClarification ? clarification : isPlan ? plan : null;
+  if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 12000)
+    throw new OnboardingError(422, 'invalid_coaching_reply');
+  return { text, isPlan };
+}
 
 export function prepareCoaching(
   provider: OnboardingProvider,
@@ -53,14 +73,27 @@ export function prepareCoaching(
           instructions: [
             athleteDataPolicy,
             'You only format a saved week. Use the seven provided dates in order. Preserve every session, workout order, rest day, exercise and dose. Never replan, add options, supply missing numbers, or add nutrition. Copy exercise names and dose wording faithfully. Combine related table cells, including rest and effort, into the prescription. Preserve both sessions of a split day and distinguish optional recovery from a rest day with no planned session.',
-            'Preserve stated session timing and durations. In the availability facts, retain any explicit time limit from the user reports, including whether it applies per session or per day.',
+            'Preserve stated session timing and durations. In the availability facts, retain any explicit time limit from the user reports, including whether it applies per session or per day and whether requested warm-ups or cooldowns count toward it. If workoutExtras is provided, retain the chosen treatment where applicable. More specific user instructions take precedence.',
             loggingInstruction,
             'Separately summarize user-reported constraints in facts, covering goals, availability, equipment, experience and limitations. Mark facts model_inference when summarized from reports and unknown when missing. Do not assume or invent facts.',
           ].join('\n'),
           text: { format: { type: 'json_schema', name: coachingFormatName, schema, strict: true } },
           input: JSON.stringify(format),
         }
-      : { input, instructions: kind === 'send' ? conversationInstructions : sessionTimeGuidance }),
+      : kind === 'send'
+        ? {
+            input,
+            instructions: conversationInstructions,
+            text: {
+              format: {
+                type: 'json_schema',
+                name: coachingReplyName,
+                schema: replySchema,
+                strict: true,
+              },
+            },
+          }
+        : { input, instructions: sessionTimeGuidance }),
   });
   const bytes = Buffer.byteLength(body);
   if (bytes > 48_000) throw new OnboardingError(422, 'context_limit');

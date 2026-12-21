@@ -1,3 +1,4 @@
+import { preserveSecondaryNutrients, sameFoodPortion } from './foodCompatibility.js';
 import { lockAccountData } from '../account/accountResetStore.js';
 import { reserveAI } from '../../ai/allowance.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,7 +13,7 @@ import {
   foodWeek,
   foodId,
   validFoodDocument,
-  nutrients,
+  foodNutrients,
   type FoodCommand,
   type FoodDocument,
   type FoodOperation,
@@ -380,23 +381,26 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
               basis = candidate.candidate.document;
             }
             for (const [i, item] of cmd.document.items.entries())
-              for (const n of nutrients)
-                if (item.nutrients[n].source === 'estimated') {
+              for (const n of foodNutrients)
+                if (item.nutrients[n]?.source === 'estimated') {
                   const p = basis?.items[i];
                   if (
                     !p ||
-                    p.name !== item.name ||
-                    p.portion !== item.portion ||
-                    p.quantity !== item.quantity ||
-                    p.unit !== item.unit ||
+                    !sameFoodPortion(p, item) ||
                     !isDeepStrictEqual(p.nutrients[n], item.nutrients[n])
                   )
                     fail('food_source_changed', 422);
                 }
+            const document = {
+              ...cmd.document,
+              items: cmd.document.items.map((item) =>
+                preserveSecondaryNutrients(item, basis?.items ?? []),
+              ),
+            };
             entryId = existing?.id ?? randomUUID();
             await c.query(
               `INSERT INTO fitquest.food_entries(user_id,id,revision,consumed_date,document) VALUES($1,$2,1,$3,$4) ON CONFLICT(user_id,id) DO UPDATE SET revision=food_entries.revision+1,consumed_date=$3,document=$4,updated_at=now()`,
-              [a.userId, entryId, cmd.document.date, cmd.document],
+              [a.userId, entryId, document.date, document],
             );
             await reviseDays(c, a, [cmd.document.date, ...(existing ? [existing.date] : [])]);
           } else {

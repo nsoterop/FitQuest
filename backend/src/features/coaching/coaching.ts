@@ -1,3 +1,4 @@
+import { workoutExtras } from '../planning/sessionTimeGuidance.js';
 import { lockAccountData } from '../account/accountResetStore.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
@@ -13,11 +14,18 @@ import type { Account } from '../account/auth.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
 import { catalog } from '../planning/activityCatalog.js';
 import { checkTimeZone, planDates } from '../planning/trainingSummary.js';
-import { formattedCoachingWeek, prepareCoaching } from './coachingProvider.js';
+import {
+  coachingReply,
+  coachingReplyName,
+  formattedCoachingWeek,
+  prepareCoaching,
+} from './coachingProvider.js';
 
 type Operation = CoachingReceipt & { attempt: string; hash: string; until: number };
 type Draft = Pick<CoachingView, 'revision' | 'sharing' | 'messages' | 'week' | 'savedPlanId'> & {
   id: string;
+  latestIsPlan?: boolean;
+  weekExtras?: string;
   zone: string;
   consentRevision: number;
   operations: Operation[];
@@ -106,6 +114,20 @@ export function coachingService(
   const latest = (draft: Draft) =>
     draft.messages.findLast((message) => message.role === 'assistant')?.content ?? null;
 
+  function proposedPlan(draft: Draft) {
+    const reply = latest(draft);
+    if (draft.week || draft.savedPlanId) return reply;
+    if (!reply || draft.latestIsPlan === false) return null;
+    if (draft.latestIsPlan === true) return reply;
+    // Older transcripts had no reply classification. Require visible schedule cues.
+    return !/[?？]/.test(reply) &&
+      /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|day [1-7]|mon|tue|wed|thu|fri|sat|sun|days per week|days a week)\b/i.test(
+        reply,
+      )
+      ? reply
+      : null;
+  }
+
   function view(draft: Draft): CoachingView {
     const { revision, sharing, messages, week, savedPlanId } = draft;
     return {
@@ -114,7 +136,7 @@ export function coachingService(
       messages,
       week,
       savedPlanId,
-      proposedPlan: latest(draft),
+      proposedPlan: proposedPlan(draft),
       starts: starts(draft),
       receipts: draft.operations.map(({ id, kind, status, error, until }) =>
         status === 'pending' && until <= clock().getTime()
@@ -138,7 +160,7 @@ export function coachingService(
         JSON.stringify(facts),
         draft.zone,
         draft.id,
-        JSON.stringify({ plan: latest(draft) }),
+        JSON.stringify({ plan: latest(draft), workoutExtras: draft.weekExtras }),
       ],
     );
     await client.query(
@@ -224,7 +246,7 @@ export function coachingService(
         let dates: string[] | undefined;
         if (command.kind === 'send') transcript.push({ role: 'user', content: command.text });
         if (command.kind === 'week') {
-          if (!latest(draft) || draft.week)
+          if (!proposedPlan(draft) || draft.week)
             throw new OnboardingError(409, 'coaching_plan_required');
           if (!starts(draft).includes(command.start))
             throw new OnboardingError(422, 'invalid_request');
@@ -233,7 +255,11 @@ export function coachingService(
           );
           transcript.push({
             role: 'user',
-            content: `Give me the detailed workout plan for the first week of this plan, Monday ${dates[0]} through Sunday ${dates[6]}.`,
+            content:
+              `Give me the detailed workout plan for the first week of this plan, Monday ${dates[0]} through Sunday ${dates[6]}.` +
+              (command.extras
+                ? ` ${workoutExtras[command.extras]} Keep any more specific requests from our conversation.`
+                : ''),
           });
         }
         if (command.kind === 'format' && !draft.week)
@@ -242,6 +268,7 @@ export function coachingService(
           command.kind === 'format' && draft.week
             ? {
                 ...draft.week,
+                workoutExtras: draft.weekExtras,
                 reports: draft.messages
                   .filter((message) => message.role === 'user')
                   .map((message) => message.content),
@@ -258,7 +285,11 @@ export function coachingService(
             account.userId,
             attempt,
             provider.model,
-            command.kind === 'format' ? 'coaching_week_v1' : 'coaching_plain_v1',
+            command.kind === 'format'
+              ? 'coaching_week_v1'
+              : command.kind === 'send'
+                ? coachingReplyName
+                : 'coaching_plain_v1',
           ],
         );
         const error = await reserveAI(client, attempt, request.maximum, provider.capMicro);
@@ -361,18 +392,17 @@ export function coachingService(
               await fresh(client, account);
               if (command.kind === 'format')
                 await materialize(client, account, draft, result?.proposal);
-              else {
+              else if (command.kind === 'send') {
+                const reply = coachingReply(result?.proposal);
+                draft.messages = [...work.transcript, { role: 'assistant', content: reply.text }];
+                draft.latestIsPlan = reply.isPlan;
+                draft.week = null;
+              } else {
                 const text = result?.rawText;
-                if (
-                  !text?.trim() ||
-                  Buffer.byteLength(text) > (command.kind === 'week' ? 24000 : 12000)
-                )
+                if (!text?.trim() || Buffer.byteLength(text) > 24000)
                   throw new OnboardingError(422, 'incomplete');
-                if (command.kind === 'week') draft.week = { dates: work.dates!, text };
-                else {
-                  draft.messages = [...work.transcript, { role: 'assistant', content: text }];
-                  draft.week = null;
-                }
+                draft.week = { dates: work.dates!, text };
+                draft.weekExtras = command.extras ? workoutExtras[command.extras] : undefined;
               }
             } catch (error) {
               await client.query('ROLLBACK TO SAVEPOINT coaching_result');

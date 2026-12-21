@@ -2,6 +2,7 @@ import type { AccountResetStore } from './features/account/accountResetStore.js'
 import { foodId } from './shared/foodContract.js';
 import { birthdayAge, profileGenders } from './shared/profileBirthday.js';
 import type { AccountRequestGuard } from './features/account/requestLimits.js';
+import { legacyFoodPayload } from './features/nutrition/foodCompatibility.js';
 import type { FoodService } from './features/nutrition/food.js';
 import type { FoodCommand } from './shared/foodContract.js';
 import type { PlanningService } from './features/planning/planning.js';
@@ -19,7 +20,11 @@ import {
 } from './features/onboarding/onboarding.js';
 import { OnboardingError, type Command } from './features/onboarding/onboardingDomain.js';
 import type { CoachingService } from './features/coaching/coaching.js';
-import { coachingConsentVersion, type CoachingCommand } from './shared/coachingContract.js';
+import {
+  coachingConsentVersion,
+  coachingExtras,
+  type CoachingCommand,
+} from './shared/coachingContract.js';
 
 export function buildApp(
   logger: FastifyServerOptions['logger'] = false,
@@ -107,6 +112,10 @@ export function buildApp(
   app.get('/health', async () => ({ service: 'fitquest-api', status: 'ok' }));
   app.addHook('onSend', async (request, reply, payload) => {
     if (reply.statusCode !== 200 || typeof payload !== 'string') return payload;
+    if (/^\/food(?:-library)?(?:[/?]|$)/.test(request.url)) {
+      reply.header('vary', 'X-FitQuest-Food');
+      return request.headers['x-fitquest-food'] === '1' ? payload : legacyFoodPayload(payload);
+    }
     const journalRequest = request.url.startsWith('/workout-journal');
     const legacyLogging = request.headers['x-fitquest-logging'] !== '2';
     const hideRun = journalRequest && request.headers['x-fitquest-run'] !== '1';
@@ -330,6 +339,7 @@ export function buildApp(
                 revision: { type: 'integer', minimum: 1 },
                 operationId: { type: 'string', format: 'uuid' },
                 ...fields,
+                ...(kind === 'week' ? { extras: { type: 'string', enum: coachingExtras } } : {}),
               },
             })),
           },

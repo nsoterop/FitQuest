@@ -81,7 +81,7 @@ export async function verifyCoachingWeekDatabase(
         await owner.query('ROLLBACK');
         throw error;
       }
-      const proposal = 'Alternate strength days with short runs and recovery.';
+      const question = 'How much time can you spend on strength workouts?';
       const correction = 'Limit strength sessions to 30 minutes each and put the easy run first.';
       const revisedProposal = 'Keep lower-body strength short and run before the Monday lift.';
       const weekText = [
@@ -115,8 +115,6 @@ export async function verifyCoachingWeekDatabase(
       const calls: Record<string, unknown>[] = [];
       const usage = { input: 5, output: 8, cached: 0, cacheWrite: 0 };
       const costs: (typeof usage)[] = [];
-      const conversationInstructions =
-        "Keep your responses concise, clear and easy to scan. When proposing a plan, focus on the weekly schedule and workout types. Save detailed exercises, explanations and additional advice for when they're requested. Treat any workout time limit as start-to-finish, including warm-up, rest, transitions and cooldown.";
       let finishReply: (result: ProviderResult) => void = () => {};
       let startReply: () => void = () => {};
       const started = new Promise<void>((resolve) => {
@@ -154,45 +152,52 @@ export async function verifyCoachingWeekDatabase(
             assert.deepEqual(wire.input, [
               { role: 'user', content: 'Help me train for local trails.' },
             ]);
-            assert.equal(wire.instructions, conversationInstructions);
-            assert.equal(wire.text, undefined);
+            assert.match(wire.instructions, /Never combine questions and a plan/);
+            assert.match(wire.instructions, /brief summary and why it fits/);
+            assert.match(wire.instructions, /Default to the main workout only/);
+            assert.equal(wire.text.format.name, 'coaching_reply_v2');
             startReply();
             return openReply;
           }
           if (calls.length === 2) {
             assert.deepEqual(wire.input, [
               { role: 'user', content: 'Help me train for local trails.' },
-              { role: 'assistant', content: proposal },
+              { role: 'assistant', content: question },
               { role: 'user', content: correction },
             ]);
-            assert.equal(wire.instructions, conversationInstructions);
-            assert.equal(wire.text, undefined);
-            return { rawText: revisedProposal, usage };
+            assert.match(wire.instructions, /Never combine questions and a plan/);
+            assert.match(wire.instructions, /brief summary and why it fits/);
+            assert.match(wire.instructions, /Default to the main workout only/);
+            assert.equal(wire.text.format.name, 'coaching_reply_v2');
+            return { proposal: { clarification: null, plan: revisedProposal }, usage };
           }
           if (calls.length === 3) {
             assert.deepEqual(wire.input.slice(0, 4), [
               { role: 'user', content: 'Help me train for local trails.' },
-              { role: 'assistant', content: proposal },
+              { role: 'assistant', content: question },
               { role: 'user', content: correction },
               { role: 'assistant', content: revisedProposal },
             ]);
             assert.match(wire.input[4].content, new RegExp(dates[0]!));
             assert.match(wire.input[4].content, new RegExp(dates[6]!));
+            assert.match(wire.input[4].content, /warm-up and cooldown separately outside/);
             assert.match(wire.instructions, /per session or for the whole day/);
             assert.match(
               wire.instructions,
-              /warm-up and any ramp-up sets, work sets, realistic rests, equipment setup and transitions/,
+              /work sets, realistic rests, equipment setup and transitions/,
             );
             assert.match(wire.instructions, /reduce sets or accessories first/);
-            assert.notEqual(wire.instructions, conversationInstructions);
+            assert.match(wire.instructions, /separately outside the main-workout cap/);
+            assert.doesNotMatch(wire.instructions, /Never combine questions and a plan/);
             assert.equal(wire.text, undefined);
             return { rawText: weekText, usage };
           }
           assert.equal(wire.text.format.name, 'coaching_week_v1');
           assert.equal(JSON.parse(wire.input).text, weekText);
           assert.equal(JSON.parse(wire.input).reports.at(-1), correction);
+          assert.match(JSON.parse(wire.input).workoutExtras, /separately outside/);
           assert.equal(typeof wire.instructions, 'string');
-          assert.equal(wire.instructions.includes(conversationInstructions), false);
+          assert.doesNotMatch(wire.instructions, /Never combine questions and a plan/);
           assert.match(wire.instructions, /Never replan/);
           assert.match(wire.instructions, /retain any explicit time limit from the user reports/);
           assert.doesNotMatch(wire.instructions, /reduce sets or accessories/);
@@ -296,10 +301,23 @@ export async function verifyCoachingWeekDatabase(
           assert.equal((await post('commands', send)).json().draft.receipts[0].status, 'pending');
           assert.equal(calls.length, 1);
         } finally {
-          finishReply({ rawText: proposal, usage });
+          finishReply({
+            proposal: { clarification: question, plan: 'Monday: run. Tuesday: lift.' },
+            usage,
+          });
         }
         const coach: CoachingView = (await sent).json().draft;
-        assert.equal(coach.proposedPlan, proposal);
+        assert.equal(coach.proposedPlan, null);
+        assert.equal(coach.messages.at(-1)?.content, question);
+        const premature = await post('commands', {
+          kind: 'week',
+          operationId: randomUUID(),
+          revision: coach.revision,
+          start: coach.starts[0]!,
+        });
+        assert.equal(premature.statusCode, 409);
+        assert.equal(premature.json().code, 'coaching_plan_required');
+        assert.equal(calls.length, 1);
         const revised: CoachingView = (
           await post('commands', {
             kind: 'send',
@@ -319,6 +337,7 @@ export async function verifyCoachingWeekDatabase(
             operationId: randomUUID(),
             revision: revised.revision,
             start,
+            extras: 'outside',
           })
         ).json().draft;
         assert.equal(plain.week?.text, weekText);
@@ -393,6 +412,7 @@ export async function verifyCoachingWeekDatabase(
             [account.userId],
           )
         ).rows[0].coaching_source;
+        assert.match(source.workoutExtras, /separately outside/);
         const continuationInput = {
           kind: 'week' as const,
           dates,

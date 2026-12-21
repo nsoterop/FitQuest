@@ -121,7 +121,11 @@ export async function foodRequest<T extends FoodState | FoodOperation>(
     const response = await fetch(url, {
       method: body === undefined ? 'GET' : 'POST',
       signal,
-      headers: { ...accountRequestHeaders(token), 'Content-Type': 'application/json' },
+      headers: {
+        ...accountRequestHeaders(token),
+        'Content-Type': 'application/json',
+        'X-FitQuest-Food': '1',
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (signal.aborted) throw Error();
@@ -152,7 +156,11 @@ export async function libraryRequest<T extends LibraryState | LibraryReceipt>(
     const response = await fetch(url, {
       method: body === undefined ? 'GET' : 'POST',
       signal,
-      headers: { ...accountRequestHeaders(token), 'Content-Type': 'application/json' },
+      headers: {
+        ...accountRequestHeaders(token),
+        'Content-Type': 'application/json',
+        'X-FitQuest-Food': '1',
+      },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (signal.aborted) throw Error();

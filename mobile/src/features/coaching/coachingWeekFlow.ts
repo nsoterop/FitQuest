@@ -1,5 +1,6 @@
 import type {
   CoachingCommand,
+  CoachingExtras,
   CoachingView,
 } from '../../../../backend/src/shared/coachingContract';
 import { documentPlanVersion } from '../../../../backend/src/shared/documentPlanContract';
@@ -30,6 +31,7 @@ export async function openCoachingWeek(
   draft: CoachingView,
   start: string | undefined,
   actions: WeekActions,
+  extras?: CoachingExtras,
 ) {
   if (!actions.active() || (!draft.sharing && !draft.savedPlanId)) return;
   let saved = draft;
@@ -39,6 +41,7 @@ export async function openCoachingWeek(
     const command: CoachingCommand = {
       kind: 'week',
       start,
+      ...(extras ? { extras } : {}),
       operationId: actions.operationId(),
       revision: saved.revision,
     };

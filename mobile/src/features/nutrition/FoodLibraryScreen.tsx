@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Page, Action, Notice, Tabs, ui, type MainTab } from '../../components/Design';
-import { FoodField } from './NutritionScreen';
+import { FoodField, foodLabels, SecondaryFoodAmounts } from './NutritionScreen';
 import {
   foodToday,
   foodTotal,
+  foodNutrients,
   nutrients,
   type FoodItem,
   type FoodEntry,
@@ -69,6 +70,7 @@ export function LibrarySummary({
           </Text>
         );
       })}
+      <SecondaryFoodAmounts total={(n) => foodTotal([doc], n)} />
       {item.document.assumptions.map((a, i) => (
         <Notice key={i}>{a}</Notice>
       ))}
@@ -582,8 +584,8 @@ export function FoodLibraryScreen({
                     d.ingredients[index]!.item.name = v;
                     d.ingredients[index]!.item.quantity = null;
                     d.ingredients[index]!.item.unit = null;
-                    for (const n of nutrients)
-                      if (d.ingredients[index]!.item.nutrients[n].source === 'estimated')
+                    for (const n of foodNutrients)
+                      if (d.ingredients[index]!.item.nutrients[n]?.source === 'estimated')
                         d.ingredients[index]!.item.nutrients[n] = {
                           value: null,
                           source: 'unknown',
@@ -595,8 +597,8 @@ export function FoodLibraryScreen({
                     d.ingredients[index]!.item.portion = v;
                     d.ingredients[index]!.item.quantity = null;
                     d.ingredients[index]!.item.unit = null;
-                    for (const n of nutrients)
-                      if (d.ingredients[index]!.item.nutrients[n].source === 'estimated')
+                    for (const n of foodNutrients)
+                      if (d.ingredients[index]!.item.nutrients[n]?.source === 'estimated')
                         d.ingredients[index]!.item.nutrients[n] = {
                           value: null,
                           source: 'unknown',
@@ -612,14 +614,14 @@ export function FoodLibraryScreen({
                       }),
                     true,
                   )}
-                  {nutrients.map((n) => (
+                  {foodNutrients.map((n) => (
                     <View key={n} style={{ gap: 4 }}>
                       {field(
-                        `${n} ${index + 1} (${n === 'calories' ? 'kcal' : 'g'}, optional)`,
+                        `${n === 'fiber' || n === 'sugar' ? foodLabels[n] : n} ${index + 1} (${n === 'calories' ? 'kcal' : 'g'}, optional)`,
                         draft.fields[`${index}.${n}`] ??
-                          (ingredient.item.nutrients[n].value === null
+                          (ingredient.item.nutrients[n]?.value == null
                             ? ''
-                            : String(ingredient.item.nutrients[n].value)),
+                            : String(ingredient.item.nutrients[n]?.value)),
                         (v) => {
                           const d = structuredClone(doc);
                           d.ingredients[index]!.item.nutrients[n] = {
@@ -634,7 +636,9 @@ export function FoodLibraryScreen({
                         },
                         true,
                       )}
-                      <Text style={ui.copy}>{sources[ingredient.item.nutrients[n].source]}</Text>
+                      <Text style={ui.copy}>
+                        {sources[ingredient.item.nutrients[n]?.source ?? 'unknown']}
+                      </Text>
                     </View>
                   ))}
                   <Action
@@ -643,9 +647,10 @@ export function FoodLibraryScreen({
                     disabled={disabled}
                     onPress={() => {
                       const d = structuredClone(doc);
-                      for (const n of nutrients)
-                        if (d.ingredients[index]!.item.nutrients[n].value !== null)
-                          d.ingredients[index]!.item.nutrients[n].source = 'user_estimated';
+                      for (const n of foodNutrients) {
+                        const value = d.ingredients[index]!.item.nutrients[n];
+                        if (value?.value != null) value.source = 'user_estimated';
+                      }
                       update(d);
                     }}
                   />

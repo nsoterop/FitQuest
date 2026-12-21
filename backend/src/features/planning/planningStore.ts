@@ -339,7 +339,12 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
       throw new OnboardingError(409, 'planning_consent_required');
     if (plan.week_start && !hasHistoryConsent(p.history_consent))
       throw new OnboardingError(409, 'history_consent_required');
-    const coachingPlan: string | undefined = s.coaching_source?.plan;
+    const sourcePlan: string | undefined = s.coaching_source?.plan;
+    const workoutExtras: string | undefined = s.coaching_source?.workoutExtras;
+    const coachingPlan =
+      sourcePlan && workoutExtras
+        ? `${sourcePlan}\n\n${workoutExtras} Follow more specific availability constraints or later athlete feedback.`
+        : sourcePlan;
     const coachingConsentRevision = coachingPlan ? await coachingPermission(c, a) : undefined;
     if (coachingPlan && coachingConsentRevision === undefined)
       throw new OnboardingError(409, 'coaching_consent_required');

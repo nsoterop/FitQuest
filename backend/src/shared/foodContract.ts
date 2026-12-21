@@ -1,6 +1,10 @@
 // Shared display/entry contract. Numeric nutrients are per recorded base portion.
 export const nutrients = ['calories', 'protein', 'carbs', 'fat'] as const;
 export type Nutrient = (typeof nutrients)[number];
+export const secondaryNutrients = ['fiber', 'sugar'] as const;
+export const foodNutrients = [...nutrients, ...secondaryNutrients] as const;
+type SecondaryNutrient = (typeof secondaryNutrients)[number];
+export type FoodNutrient = (typeof foodNutrients)[number];
 export type FoodValue = {
   value: number | null;
   source: 'supplied' | 'estimated' | 'user_estimated' | 'unknown';
@@ -10,7 +14,7 @@ export type FoodItem = {
   portion: string;
   quantity: number | null;
   unit: string | null;
-  nutrients: Record<Nutrient, FoodValue>;
+  nutrients: Record<Nutrient, FoodValue> & Partial<Record<SecondaryNutrient, FoodValue>>;
 };
 export type FoodDocument = {
   recipe?: { id: string; revision: number; yield: number; amounts: number[] };
@@ -170,9 +174,15 @@ export function validFoodDocument(v: unknown): v is FoodDocument {
           (Number.isFinite(i.quantity) && i.quantity > 0 && i.quantity <= 100000)) &&
         (i.unit === null || text(i.unit, 50)) &&
         (i.quantity === null) === (i.unit === null) &&
-        keys(i.nutrients, [...nutrients]) &&
-        nutrients.every((n) => {
-          const x = i.nutrients[n];
+        keys(i.nutrients, [
+          ...nutrients,
+          ...secondaryNutrients.filter(
+            (n) => i.nutrients && Object.prototype.hasOwnProperty.call(i.nutrients, n),
+          ),
+        ]) &&
+        foodNutrients.every((n) => {
+          if (!Object.prototype.hasOwnProperty.call(i.nutrients, n)) return true;
+          const x = i.nutrients[n]!;
           return (
             keys(x, ['value', 'source']) &&
             (x.value === null
@@ -207,16 +217,18 @@ const recipeAmount = (v: unknown) =>
   v <= 100 &&
   Math.abs(v * 1000 - Math.round(v * 1000)) < 1e-7;
 // Sum exact integer base values before dividing by batch yield; round only for display.
-export function foodTotal(docs: FoodDocument[], n: Nutrient) {
+export function foodTotal(docs: FoodDocument[], n: FoodNutrient) {
   let value = 0,
+    known = 0,
     unknown = 0,
     estimated = false;
   for (const d of docs) {
     let numerator = 0n;
     for (const [index, i] of d.items.entries()) {
       const v = i.nutrients[n];
-      if (v.value === null) unknown++;
+      if (v?.value == null) unknown++;
       else {
+        known++;
         numerator +=
           BigInt(Math.round(v.value * 1000)) *
           BigInt(Math.round(d.servings * 1000)) *
@@ -226,9 +238,9 @@ export function foodTotal(docs: FoodDocument[], n: Nutrient) {
     }
     value += Number(numerator) / (1e6 * Math.round((d.recipe?.yield ?? 1) * 1000));
   }
-  return { value, unknown, estimated, hasEntries: docs.length > 0 };
+  return { value, known, unknown, estimated, hasEntries: docs.length > 0 };
 }
-export function foodItemTotal(d: FoodDocument, index: number, n: Nutrient) {
+export function foodItemTotal(d: FoodDocument, index: number, n: FoodNutrient) {
   return foodTotal(
     [
       {

@@ -1,3 +1,4 @@
+import { buildApp } from '../../app.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { TestContext } from 'node:test';
@@ -7,7 +8,11 @@ import { foodLibraryStore } from '../../features/nutrition/foodLibraryStore.js';
 import { foodStore } from '../../features/nutrition/foodStore.js';
 import { foodFixture } from './foodFixture.js';
 import { foodTotal } from '../../shared/foodContract.js';
-import { libraryFromEntry, type LibraryCommand } from '../../shared/foodContract.js';
+import {
+  libraryFromEntry,
+  type LibraryCommand,
+  type LibraryItem,
+} from '../../shared/foodContract.js';
 export async function verifyFoodLibraryDatabase(
   t: TestContext,
   owner: Pool,
@@ -47,6 +52,8 @@ export async function verifyFoodLibraryDatabase(
         before = (await owner.query('SELECT count(*) FROM fitquest.onboarding_attempts')).rows[0]
           .count;
       const cmd = create();
+      if (cmd.kind !== 'save') throw Error('Expected recipe fixture');
+      cmd.document.ingredients[0]!.item.nutrients.sugar = { value: 12, source: 'supplied' };
       const result = await library.command(a, cmd);
       await library.command(a, cmd);
       assert.equal((await library.read(a)).items.length, 1);
@@ -69,7 +76,18 @@ export async function verifyFoodLibraryDatabase(
       assert.equal(foodTotal([first.document], 'calories').value, 20.576);
       assert.equal(foodTotal([first.document], 'carbs').unknown, 1);
       assert.equal(first.document.recipe?.revision, 1);
-      const recipe = (await library.read(a)).items[0]!;
+      assert.equal(foodTotal([first.document], 'sugar').value, 2);
+      const app = buildApp(false, { verifyAccount: async () => a, library });
+      let recipe: LibraryItem;
+      try {
+        const headers = { authorization: 'Bearer synthetic' };
+        const legacy = await app.inject({ url: '/food-library', headers });
+        assert.equal(legacy.statusCode, 200);
+        recipe = legacy.json().items[0];
+        assert.equal(recipe.document.ingredients[0]!.item.nutrients.sugar, undefined);
+      } finally {
+        await app.close();
+      }
       recipe.document.ingredients[0]!.amount = 2;
       await library.command(a, {
         operationId: randomUUID(),
@@ -83,6 +101,13 @@ export async function verifyFoodLibraryDatabase(
       });
       await library.command(a, { ...log, operationId: randomUUID(), expectedRevision: 2 });
       const after = await food.read(a, '2026-10-08', 'UTC');
+      assert.equal(
+        foodTotal(
+          after.entries.map((e) => e.document),
+          'sugar',
+        ).value,
+        6,
+      );
       assert.deepEqual(after.entries.find((e) => e.id === first.id)!.document, first.document);
       assert.equal(
         foodTotal(

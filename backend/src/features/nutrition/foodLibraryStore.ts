@@ -1,10 +1,11 @@
+import { preserveSecondaryNutrients, sameFoodPortion } from './foodCompatibility.js';
 import { lockAccountData } from '../account/accountResetStore.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Pool, PoolClient } from 'pg';
 import type { Account } from '../account/auth.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
-import { foodId, foodToday, nutrients } from '../../shared/foodContract.js';
+import { foodId, foodToday, foodNutrients } from '../../shared/foodContract.js';
 import {
   validLibraryCommand,
   libraryFromEntry,
@@ -143,19 +144,24 @@ export function foodLibraryStore(pool: Pool) {
           } else {
             document = cmd.document;
             for (const ingredient of document.ingredients)
-              for (const n of nutrients)
+              for (const n of foodNutrients)
                 if (
-                  ingredient.item.nutrients[n].source === 'estimated' &&
+                  ingredient.item.nutrients[n]?.source === 'estimated' &&
                   !item?.document.ingredients.some(
                     (i) =>
-                      i.item.name === ingredient.item.name &&
-                      i.item.portion === ingredient.item.portion &&
-                      i.item.quantity === ingredient.item.quantity &&
-                      i.item.unit === ingredient.item.unit &&
+                      sameFoodPortion(i.item, ingredient.item) &&
                       isDeepStrictEqual(i.item.nutrients[n], ingredient.item.nutrients[n]),
                   )
                 )
                   fail('food_source_changed', 422);
+            const basis = item?.document.ingredients.map((ingredient) => ingredient.item) ?? [];
+            document = {
+              ...document,
+              ingredients: document.ingredients.map((ingredient) => ({
+                ...ingredient,
+                item: preserveSecondaryNutrients(ingredient.item, basis),
+              })),
+            };
           }
           if (
             !item &&

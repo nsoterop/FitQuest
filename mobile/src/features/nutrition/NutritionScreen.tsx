@@ -14,6 +14,8 @@ import {
   foodTotal,
   foodAverage,
   nutrients,
+  secondaryNutrients,
+  foodNutrients,
   validFoodDocument,
   type FoodDocument,
   type FoodItem,
@@ -21,15 +23,23 @@ import {
   type FoodOperation,
   type FoodState,
   type FoodEntry,
-  type Nutrient,
+  type FoodNutrient,
 } from '../../../../backend/src/shared/foodContract';
 import { foodRequest, FoodError, foodMessage } from './foodApi';
 import { privateFoodDrafts } from '../onboarding/onboardingDraftStorage';
 import type { FoodDraft } from './foodDraft';
 import { operationId } from '../onboarding/onboardingApi';
 import { Tabs } from '../../components/Design';
-const labels = { calories: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat' };
-const unit = (n: Nutrient) => (n === 'calories' ? 'kcal' : 'g');
+export const foodLabels = {
+  calories: 'Calories',
+  protein: 'Protein',
+  carbs: 'Carbs',
+  fat: 'Fat',
+  fiber: 'Fiber',
+  sugar: 'Total sugar',
+};
+const labels = foodLabels;
+const unit = (n: FoodNutrient) => (n === 'calories' ? 'kcal' : 'g');
 const number = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 1 });
 const source = {
   supplied: 'Your label / supplied',
@@ -110,6 +120,23 @@ export function FoodField({
     </View>
   );
 }
+export function SecondaryFoodAmounts({
+  total,
+}: {
+  total: (nutrient: (typeof secondaryNutrients)[number]) => ReturnType<typeof foodTotal>;
+}) {
+  return (
+    <View style={{ gap: 3 }}>
+      {secondaryNutrients.map((n) => {
+        const amount = total(n);
+        const display = amount.known
+          ? `${amount.estimated ? '≈ ' : ''}${number(amount.value)} g${amount.unknown ? ' · known subtotal' : ''}`
+          : '—';
+        return <Text style={ui.copy} key={n}>{`${labels[n]}: ${display}`}</Text>;
+      })}
+    </View>
+  );
+}
 export function FoodSummary({ document }: { document: FoodDocument }) {
   return (
     <View style={{ gap: 14 }}>
@@ -153,6 +180,7 @@ export function FoodSummary({ document }: { document: FoodDocument }) {
               · {source[item.nutrients[n].source]}
             </Text>
           ))}
+          <SecondaryFoodAmounts total={(n) => foodItemTotal(document, i, n)} />
         </View>
       ))}
     </View>
@@ -736,8 +764,8 @@ function AccountNutritionScreen({
     d.items[index]![key] = value;
     d.items[index]!.quantity = null;
     d.items[index]!.unit = null;
-    for (const n of nutrients)
-      if (d.items[index]!.nutrients[n].source === 'estimated')
+    for (const n of foodNutrients)
+      if (d.items[index]!.nutrients[n]?.source === 'estimated')
         d.items[index]!.nutrients[n] = { value: null, source: 'unknown' };
     updateDoc(d);
   }
@@ -987,6 +1015,14 @@ function AccountNutritionScreen({
                       );
                     })}
                   </View>
+                  <SecondaryFoodAmounts
+                    total={(n) =>
+                      foodTotal(
+                        entries.map((e) => e.document),
+                        n,
+                      )
+                    }
+                  />
                   {target?.nutrition.status === 'unavailable' && (
                     <Text style={ui.copy}>Targets unavailable: {target.nutrition.rationale}</Text>
                   )}
@@ -1293,12 +1329,14 @@ function AccountNutritionScreen({
                 >
                   {field(`Food ${i + 1}`, item.name, (v) => itemField(i, 'name', v))}
                   {field(`Portion ${i + 1}`, item.portion, (v) => itemField(i, 'portion', v))}
-                  {nutrients.map((n) => (
+                  {foodNutrients.map((n) => (
                     <View key={n} style={{ gap: 3 }}>
                       {field(
                         `${labels[n]} ${i + 1} (${unit(n)}, optional)`,
                         draft.fields?.[`${i}.${n}`] ??
-                          (item.nutrients[n].value === null ? '' : String(item.nutrients[n].value)),
+                          (item.nutrients[n]?.value == null
+                            ? ''
+                            : String(item.nutrients[n]?.value)),
                         (v) => {
                           const d = structuredClone(doc);
                           d.items[i]!.nutrients[n] = {
@@ -1313,7 +1351,7 @@ function AccountNutritionScreen({
                         },
                         true,
                       )}
-                      <Text style={ui.copy}>{source[item.nutrients[n].source]}</Text>
+                      <Text style={ui.copy}>{source[item.nutrients[n]?.source ?? 'unknown']}</Text>
                     </View>
                   ))}
                   <Action
@@ -1322,9 +1360,10 @@ function AccountNutritionScreen({
                     disabled={busy || blocked}
                     onPress={() => {
                       const d = structuredClone(doc);
-                      for (const n of nutrients)
-                        if (d.items[i]!.nutrients[n].value !== null)
-                          d.items[i]!.nutrients[n].source = 'user_estimated';
+                      for (const n of foodNutrients) {
+                        const value = d.items[i]!.nutrients[n];
+                        if (value?.value != null) value.source = 'user_estimated';
+                      }
                       updateDoc(d);
                     }}
                   />

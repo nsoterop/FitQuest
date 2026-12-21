@@ -4917,6 +4917,7 @@ test('nutrition manual entry preserves unknowns, saves once and past-day trends 
     posts = 0;
   globalThis.fetch = async (url, options) => {
     url = String(url);
+    assert.equal(options.headers['X-FitQuest-Food'], '1');
     if (options.method === 'GET') {
       if (!url.includes('/operations/')) state.today = new Date().toISOString().slice(0, 10);
       return {
@@ -4962,6 +4963,8 @@ test('nutrition manual entry preserves unknowns, saves once and past-day trends 
     ['Portion 1', '1 sandwich'],
     ['Calories 1 (kcal, optional)', '420.25'],
     ['Protein 1 (g, optional)', '22'],
+    ['Fiber 1 (g, optional)', '3.5'],
+    ['Total sugar 1 (g, optional)', '0'],
   ])
     await act(async () => {
       input(screen, label).props.onChangeText(value);
@@ -4978,6 +4981,12 @@ test('nutrition manual entry preserves unknowns, saves once and past-day trends 
   assert.equal(state.entries[0].document.items[0].nutrients.carbs.value, null);
   assert.match(text(screen), /420.3|420\.3/);
   assert.match(text(screen), /known subtotal/);
+  assert.match(text(screen), /Fiber: 3\.5 g/);
+  assert.match(text(screen), /Total sugar: 0 g/);
+  await act(async () => press(screen, 'Open Synthetic lunch'));
+  assert.match(text(screen), /Fiber: 3\.5 g/);
+  assert.match(text(screen), /Total sugar: 0 g/);
+  await act(async () => press(screen, 'Food diary'));
   assert.doesNotMatch(text(screen), /Mark day complete|Reopen this day/);
   await act(async () => {
     t.mock.timers.setTime(new Date('2026-10-05T12:00:00Z').getTime());
@@ -9408,8 +9417,9 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     draft = null;
   const writes = [];
   const prompt = 'Run three days and lift twice.';
-  const followUp = 'Keep Thursday short.';
-  const revised = 'Short strength workout on Thursday.';
+  const question = 'How much time do you have for lifting?';
+  const followUp = 'Keep lifting under 30 minutes.';
+  const revised = 'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday.';
   const response = (value) => ({ ok: true, status: 200, json: async () => structuredClone(value) });
   globalThis.fetch = async (url, options) => {
     const path = new URL(url).pathname;
@@ -9435,15 +9445,14 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
       writes.push(command.kind);
       if (command.kind === 'send') {
         assert.equal(command.text, draft.messages.length ? followUp : prompt);
-        draft.proposedPlan = draft.messages.length
-          ? revised
-          : 'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday.';
+        draft.proposedPlan = draft.messages.length ? revised : null;
         draft.messages.push(
           { role: 'user', content: command.text },
-          { role: 'assistant', content: draft.proposedPlan },
+          { role: 'assistant', content: draft.proposedPlan ?? question },
         );
       } else if (command.kind === 'week') {
         assert.equal(command.start, '2026-10-05');
+        assert.equal(command.extras, 'within');
         draft.week = { dates: plan.dates, text: 'Monday easy run. Tuesday strength.' };
       } else if (command.kind === 'format') {
         draft.savedPlanId = plan.id;
@@ -9499,11 +9508,12 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     await flush();
   });
   assert.deepEqual(writes, ['consent', 'send']);
-  assert.match(text(screen), /Run Monday, Wednesday and Saturday/);
-  assert.match(text(screen), /Two metered OpenAI requests/);
+  assert.match(text(screen), /How much time do you have for lifting/);
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Create week' }).length, 0);
   assert.ok(input(screen, 'Coaching options'));
   for (const label of [
     'Change start date',
+    'Include both within time limit',
     'Refine the plan',
     'Show conversation history',
     'Stop coaching sharing',
@@ -9514,7 +9524,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   assert.equal(input(screen, 'Send').props.disabled, true);
   assert.equal(input(screen, 'Message to coach').props.placeholder, 'Reply…');
   await act(async () => input(screen, 'Message to coach').props.onChangeText(followUp));
-  assert.equal(input(screen, 'Create week').props.disabled, true);
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Create week' }).length, 0);
   await act(async () => {
     press(screen, 'Send');
     await flush();
@@ -9522,12 +9532,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   const thread = screen.root
     .findAllByType('Text')
     .flatMap((node) => (typeof node.props.children === 'string' ? [node.props.children] : []));
-  const expectedTurns = [
-    prompt,
-    'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday.',
-    followUp,
-    revised,
-  ];
+  const expectedTurns = [prompt, question, followUp, revised];
   assert.deepEqual(
     thread.filter((value) => expectedTurns.includes(value)),
     expectedTurns,
@@ -9538,7 +9543,11 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
       .filter((node) => node.props.accessibilityLabel === 'Create week').length,
     1,
   );
+  assert.match(text(screen), /Two metered OpenAI requests/);
   assert.doesNotMatch(text(screen), /Choose a week|Use this plan|Format week for tracking/);
+  await act(async () => press(screen, 'Coaching options'));
+  await act(async () => press(screen, 'Include both within time limit'));
+  assert.deepEqual(writes, ['consent', 'send', 'send']);
   await act(async () => {
     press(screen, 'Create week');
     await flush();

@@ -18,6 +18,8 @@ export function foodFixture(): FoodDocument {
           protein: { value: 12.1, source: 'supplied' },
           carbs: { value: null, source: 'unknown' },
           fat: { value: 0, source: 'supplied' },
+          fiber: { value: null, source: 'unknown' },
+          sugar: { value: null, source: 'unknown' },
         },
       },
     ],

@@ -1,3 +1,4 @@
+import { buildApp } from '../../app.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { TestContext } from 'node:test';
@@ -37,6 +38,8 @@ export async function verifyFoodDatabase(
     });
     let calls = 0;
     let candidate: FoodCandidate = { intent: 'consumed', question: null, document: foodFixture() };
+    let request: { message: string; context: unknown[] };
+    let instructions: string;
     let mode = 'valid';
     const provider: OnboardingProvider = {
       mode: 'test',
@@ -44,7 +47,10 @@ export async function verifyFoodDatabase(
       capMicro: 7000000,
       cost: () => 10,
       prepare: () => ({ body: 'unused', reserveMicro: 10 }),
-      call: async () => {
+      call: async (body) => {
+        const wire = JSON.parse(body);
+        request = JSON.parse(wire.input);
+        instructions = wire.instructions;
         calls++;
         return mode === 'unknown'
           ? { failure: 'provider_error' }
@@ -55,7 +61,7 @@ export async function verifyFoodDatabase(
     };
     const store = foodStore(pool, clock),
       service = foodService(store, provider);
-    const interpret = (): FoodCommand => ({
+    const interpret = (): Extract<FoodCommand, { kind: 'interpret' }> => ({
       operationId: randomUUID(),
       kind: 'interpret',
       message: 'I ate one container.',
@@ -65,7 +71,7 @@ export async function verifyFoodDatabase(
       entryId: null,
       expectedRevision: null,
     });
-    const manual = (): FoodCommand => ({
+    const manual = (): Extract<FoodCommand, { kind: 'save' }> => ({
       operationId: randomUUID(),
       kind: 'save',
       document: foodFixture(),
@@ -82,6 +88,7 @@ export async function verifyFoodDatabase(
       interpret,
       manual,
       calls: () => calls,
+      request: () => ({ request, instructions }),
       set: (c: FoodCandidate) => {
         candidate = c;
       },
@@ -300,6 +307,86 @@ export async function verifyFoodDatabase(
       await assert.rejects(f.service.command(f.a, { ...save, operationId: randomUUID() }, yes), {
         code: 'food_candidate_used',
       });
+    },
+  );
+  await t.test(
+    'food clarification retains consumption and estimates; legacy diary reads and edits preserve fiber and sugar',
+    async () => {
+      const f = await fresh();
+      f.set({ intent: 'consumed', question: 'How large was the portion?', document: null });
+      const first = { ...f.interpret(), message: 'I ate three squares of dark chocolate.' };
+      await f.service.command(f.a, first, yes);
+      const estimate = foodFixture();
+      estimate.name = 'Dark chocolate';
+      estimate.items[0]!.name = 'Dark chocolate';
+      estimate.items[0]!.portion = '3 standard squares';
+      estimate.assumptions = ['Assumed three standard squares, about 25 g total.'];
+      estimate.items[0]!.nutrients.fiber = { value: 2, source: 'estimated' };
+      estimate.items[0]!.nutrients.sugar = { value: 5, source: 'estimated' };
+      f.set({ intent: 'consumed', question: null, document: estimate });
+      const next = {
+        ...f.interpret(),
+        message: 'I don’t know.',
+        previousOperation: first.operationId,
+      };
+      const app = buildApp(false, { verifyAccount: async () => f.a, food: f.service });
+      const headers = { authorization: 'Bearer synthetic' };
+      const modern = { ...headers, 'x-fitquest-food': '1' };
+      try {
+        const response = await app.inject({
+          method: 'POST',
+          url: '/food/commands',
+          headers: modern,
+          payload: next,
+        });
+        assert.equal(response.statusCode, 200);
+        assert.deepEqual(response.json().candidate.document.assumptions, estimate.assumptions);
+        const { request, instructions } = f.request();
+        assert.equal(request.message, next.message);
+        assert.deepEqual(request.context, [
+          {
+            message: first.message,
+            candidate: {
+              intent: 'consumed',
+              question: 'How large was the portion?',
+              document: null,
+            },
+          },
+        ]);
+        assert.match(instructions, /retain the original food and consumption intent/);
+        assert.match(instructions, /rounded nutrient estimates/);
+        const legacyReceipt = await app.inject({
+          url: '/food/operations/' + next.operationId,
+          headers,
+        });
+        assert.equal(legacyReceipt.statusCode, 200);
+        const document = legacyReceipt.json().candidate.document;
+        assert.equal(document.items[0].nutrients.sugar, undefined);
+        const saved = await f.service.command(
+          f.a,
+          { ...f.manual(), document, candidateOperation: next.operationId },
+          yes,
+        );
+        const url = '/food?date=2026-10-08&timeZone=America%2FNew_York';
+        const legacyEntry = (await app.inject({ url, headers })).json().entries[0];
+        assert.equal(legacyEntry.document.items[0].nutrients.fiber, undefined);
+        await f.service.command(
+          f.a,
+          {
+            ...f.manual(),
+            document: { ...legacyEntry.document, servings: 2 },
+            entryId: saved.entryId,
+            expectedRevision: 1,
+          },
+          yes,
+        );
+        const newEntry = (await app.inject({ url, headers: modern })).json().entries[0];
+        assert.equal(foodTotal([newEntry.document], 'fiber').value, 4);
+        assert.equal(foodTotal([newEntry.document], 'sugar').value, 10);
+        assert.equal(f.calls(), 2);
+      } finally {
+        await app.close();
+      }
     },
   );
   await t.test(

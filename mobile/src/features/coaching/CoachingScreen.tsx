@@ -9,6 +9,7 @@ import {
   coachingConsentVersion,
   coachingDisclosure,
   type CoachingCommand,
+  type CoachingExtras,
   type CoachingView,
 } from '../../../../backend/src/shared/coachingContract';
 import { operationId } from '../onboarding/onboardingApi';
@@ -36,7 +37,8 @@ const errors: Record<string, string> = {
   coaching_existing_plan: 'This coaching setup is only available before a plan exists.',
   coaching_existing_draft: 'You have a saved guided setup. Your coaching message is still saved.',
   coaching_consent_required: 'Allow sharing before sending a request.',
-  coaching_plan_required: 'Review a coaching reply before creating the week.',
+  coaching_plan_required: 'Create week is available after the coach proposes a plan.',
+  invalid_coaching_reply: 'The coach’s reply could not be loaded. Your message is still here.',
   coaching_week_required: 'Create the workouts before preparing tracking.',
   coaching_pending: 'The previous request is still pending. Check its status.',
   storage_limit: 'This draft is full. Your current plan and replies are saved.',
@@ -98,6 +100,7 @@ export function CoachingScreen(props: Props) {
   const [phase, setPhase] = useState('');
   const [showWeekText, setShowWeekText] = useState(false);
   const [notice, setNotice] = useState('');
+  const [extras, setExtras] = useState<CoachingExtras>();
   const [start, setStart] = useState<string>();
   const [missingReceipt, setMissingReceipt] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -289,16 +292,21 @@ export function CoachingScreen(props: Props) {
     )
       return;
     void run(async (signal) => {
-      const result = await openCoachingWeek(draft, start, {
-        active: () => !signal.aborted,
-        operationId,
-        submit: (command) => submit(command, signal),
-        training: async (path, acceptance) => {
-          setPhase('Opening your saved week…');
-          const token = await callbacks.current.accessToken();
-          return trainingRequest(path, acceptance ? 'POST' : 'GET', acceptance, token, signal);
+      const result = await openCoachingWeek(
+        draft,
+        start,
+        {
+          active: () => !signal.aborted,
+          operationId,
+          submit: (command) => submit(command, signal),
+          training: async (path, acceptance) => {
+            setPhase('Opening your saved week…');
+            const token = await callbacks.current.accessToken();
+            return trainingRequest(path, acceptance ? 'POST' : 'GET', acceptance, token, signal);
+          },
         },
-      });
+        extras,
+      );
       if (result && !signal.aborted) callbacks.current.onReview(result.state, result.planId);
     });
   }
@@ -497,6 +505,36 @@ export function CoachingScreen(props: Props) {
                       ))}
                   </>
                 )}
+                {composer && !draft?.week && (
+                  <View style={{ gap: 6 }}>
+                    {paragraph('Warm-up and cooldown')}
+                    <Action
+                      label="Main workout only"
+                      secondary={!!extras}
+                      compact
+                      selected={!extras}
+                      disabled={busy || pending}
+                      onPress={() => setExtras(undefined)}
+                    />
+                    <Action
+                      label="Include both within time limit"
+                      secondary={!(extras === 'within')}
+                      compact
+                      selected={extras === 'within'}
+                      disabled={busy || pending}
+                      onPress={() => setExtras('within')}
+                    />
+                    <Action
+                      label="Add both outside time limit"
+                      secondary={!(extras === 'outside')}
+                      compact
+                      selected={extras === 'outside'}
+                      disabled={busy || pending}
+                      onPress={() => setExtras('outside')}
+                    />
+                    {paragraph('To request just one, message your coach.')}
+                  </View>
+                )}
                 {props.onGuidedSetup && !guidedDraftFound && (
                   <Action
                     label="Guided setup"
@@ -556,7 +594,7 @@ export function CoachingScreen(props: Props) {
                     onContentSizeChange={() => reveal()}
                     multiline
                     maxLength={4000}
-                    placeholder={proposal ? 'Reply…' : 'Message coach…'}
+                    placeholder={messages.length ? 'Reply…' : 'Message coach…'}
                     value={sending ? '' : local.text}
                     editable={ready && !busy && !pending}
                     onChangeText={(text) =>
