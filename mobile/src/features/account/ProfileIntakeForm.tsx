@@ -1,3 +1,4 @@
+import { privateDrafts } from '../onboarding/onboardingDraftStorage';
 import { useWeightUnits } from './WeightUnitPreference';
 import { weightNumber, weightEntry } from './weightUnits';
 import { Page, ui, Action, Notice } from '../../components/Design';
@@ -94,6 +95,7 @@ function AccountProfileForm({
   const [onboarding, setOnboarding] = useState(false);
   const [coaching, setCoaching] = useState(false);
   const [coachingAvailable, setCoachingAvailable] = useState(false);
+  const [guidedSetupPending, setGuidedSetupPending] = useState(false);
   const [coachingWeek, setCoachingWeek] = useState(false);
   const [coachingPlanId, setCoachingPlanId] = useState<string>();
   const [onboardingNotice, setOnboardingNotice] = useState('');
@@ -133,8 +135,18 @@ function AccountProfileForm({
             setGenerateOnOpen(false);
             setTraining(true);
           } else {
+            const localGuided = saved.coachingAvailable
+              ? await privateDrafts.read(userId!).then(
+                  (draft) => !!(draft?.conversationId || draft?.pending || draft?.text.trim()),
+                  () => true,
+                )
+              : false;
+            if (!active || controller !== current || current.signal.aborted) return;
+            const guided = localGuided;
+            setGuidedSetupPending(guided);
             setRecovery(undefined);
-            setOnboarding(true);
+            if (saved.coachingAvailable && !guided) setCoaching(true);
+            else setOnboarding(true);
           }
         }
       } catch (error) {
@@ -306,13 +318,19 @@ function AccountProfileForm({
         <CoachingScreen
           userId={userId}
           accessToken={accessToken}
-          backLabel={training ? 'Back to saved week' : 'Back to setup'}
+          backLabel="Back to saved week"
           onAccount={onAccount}
           onSessionEnded={onSessionEnded}
-          onBack={() => {
-            setCoaching(false);
-            if (!training) setOnboarding(true);
-          }}
+          onBack={training ? () => setCoaching(false) : undefined}
+          onGuidedSetup={
+            !training
+              ? (resume = false) => {
+                  setGuidedSetupPending(resume);
+                  setCoaching(false);
+                  setOnboarding(true);
+                }
+              : undefined
+          }
           onReview={(state, planId) => {
             setCoaching(false);
             setInitialTraining(state);
@@ -365,7 +383,7 @@ function AccountProfileForm({
           onSessionEnded={onSessionEnded}
           onProfileSetup={returnToProfileSetup}
           onCoaching={
-            !recovery && coachingAvailable
+            !recovery && coachingAvailable && !guidedSetupPending
               ? () => {
                   setOnboarding(false);
                   setCoaching(true);

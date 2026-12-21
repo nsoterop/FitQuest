@@ -12,7 +12,7 @@ import {
 } from '../../../../backend/src/shared/coachingContract';
 import { operationId } from '../onboarding/onboardingApi';
 import { WorkoutMarkdown } from '../training/WorkoutMarkdown';
-import { dateLabel } from '../training/DocumentTrainingView';
+import { dateLabel, localToday } from '../training/DocumentTrainingView';
 import {
   type CoachingLocalDraft,
   privateCoachingDrafts,
@@ -23,7 +23,8 @@ type Props = {
   accessToken: () => Promise<string>;
   onSessionEnded?: () => void;
   onAccount?: () => void;
-  onBack: () => void;
+  onBack?: () => void;
+  onGuidedSetup?: (resume?: boolean) => void;
   onReview: (state: TrainingState, planId: string) => void;
   backLabel?: string;
 };
@@ -32,7 +33,7 @@ const errors: Record<string, string> = {
   unavailable: 'Could not verify your saved coaching draft. Check again before sending.',
   ai_disabled: 'AI is unavailable. Your draft is saved.',
   coaching_existing_plan: 'This coaching setup is only available before a plan exists.',
-  coaching_existing_draft: 'Your existing intake draft is saved. Return to setup to continue it.',
+  coaching_existing_draft: 'You have a saved guided setup. Your coaching message is still saved.',
   coaching_consent_required: 'Allow sharing before sending a request.',
   coaching_plan_required: 'Review a coaching reply before creating the week.',
   coaching_week_required: 'Create the workouts before preparing tracking.',
@@ -99,7 +100,11 @@ export function CoachingScreen(props: Props) {
   const [start, setStart] = useState<string>();
   const [missingReceipt, setMissingReceipt] = useState(false);
   const [history, setHistory] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [refining, setRefining] = useState(false);
+  const [changeStart, setChangeStart] = useState(false);
   const [sharingStopped, setSharingStopped] = useState(false);
+  const [guidedDraftFound, setGuidedDraftFound] = useState(false);
   const active = useRef<AbortController | null>(null);
   const initialized = useRef(false);
   const persist = useCallback(
@@ -116,11 +121,20 @@ export function CoachingScreen(props: Props) {
       if (signal.aborted) return;
       setDraft(value);
       setReady(true);
-      setStart((old) => (old && value?.starts.includes(old) ? old : value?.starts.at(-1)));
+      setStart((old) => {
+        if (old && value?.starts.includes(old)) return old;
+        const today = localToday();
+        return value?.starts.find((date) => date >= today) ?? value?.starts.at(-1);
+      });
       const pending = localRef.current.pending;
       const receipt = value?.receipts.find((item) => item.id === pending);
       setMissingReceipt(!!pending && !receipt);
       if (receipt && receipt.status !== 'pending') {
+        if (receipt.kind === 'send' && receipt.status === 'completed') {
+          setRefining(false);
+          setOptionsOpen(false);
+          setChangeStart(false);
+        }
         await persist({
           text:
             receipt.kind === 'send' && receipt.status === 'completed' ? '' : localRef.current.text,
@@ -154,6 +168,8 @@ export function CoachingScreen(props: Props) {
           error.code === 'session_ended'
         )
           callbacks.current.onSessionEnded?.();
+        if (error instanceof CoachingError && error.code === 'coaching_existing_draft')
+          setGuidedDraftFound(true);
         setNotice(
           error instanceof TrainingError
             ? error.message
@@ -171,14 +187,12 @@ export function CoachingScreen(props: Props) {
     [userId],
   );
 
-  const perform = useCallback(
-    (path: string, body?: unknown) =>
+  const refresh = useCallback(
+    () =>
       run(async (signal) => {
         const token = await callbacks.current.accessToken();
         if (signal.aborted) return;
-        const next = await request(path, token, signal, body);
-        await handleDraft(next, signal);
-        if (!signal.aborted && path === '/consent' && next) setSharingStopped(!next.sharing);
+        await handleDraft(await request('', token, signal), signal);
       }),
     [handleDraft, run],
   );
@@ -190,9 +204,9 @@ export function CoachingScreen(props: Props) {
     setPhase('');
   }, []);
   useEffect(() => {
-    void perform('');
+    void refresh();
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void perform('');
+      if (state === 'active') void refresh();
       else interrupt();
     });
     return () => {
@@ -200,14 +214,25 @@ export function CoachingScreen(props: Props) {
       active.current?.abort();
       active.current = null;
     };
-  }, [interrupt, perform]);
+  }, [interrupt, refresh]);
 
-  function consent(granted: boolean) {
-    if (!granted) interrupt();
-    void perform('/consent', {
+  async function changeSharing(granted: boolean, signal: AbortSignal) {
+    const token = await callbacks.current.accessToken();
+    if (signal.aborted) return null;
+    const next = await request('/consent', token, signal, {
       version: coachingConsentVersion,
       granted,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    await handleDraft(next, signal);
+    if (!signal.aborted && next) setSharingStopped(!next.sharing);
+    return next;
+  }
+
+  function consent(granted: boolean) {
+    if (!granted) interrupt();
+    void run(async (signal) => {
+      await changeSharing(granted, signal);
     });
   }
 
@@ -231,15 +256,29 @@ export function CoachingScreen(props: Props) {
   const pending = draft?.receipts.some((item) => item.status === 'pending') || !!local.pending;
   function sendMessage() {
     const text = localRef.current.text;
-    if (!draft?.sharing || pending || localRef.current.pending || !text.trim()) return;
-    const command: CoachingCommand = {
-      kind: 'send',
-      text,
-      operationId: operationId(),
-      revision: draft.revision,
-    };
+    if (!ready || pending || guidedDraftFound || localRef.current.pending || !text.trim()) return;
     void run(async (signal) => {
-      await submit(command, signal);
+      let current = draft;
+      if (!current?.sharing) {
+        const revision = (current?.revision ?? 0) + 1;
+        setPhase('Saving your sharing choice…');
+        current = await changeSharing(true, signal);
+        if (signal.aborted) return;
+        if (
+          !current?.sharing ||
+          current.revision !== revision ||
+          current.savedPlanId ||
+          current.receipts.some((receipt) => receipt.status === 'pending')
+        ) {
+          setNotice('Your message is saved. Check the conversation before sending it.');
+          return;
+        }
+      }
+      if (signal.aborted || localRef.current.text !== text || localRef.current.pending) return;
+      await submit(
+        { kind: 'send', text, operationId: operationId(), revision: current.revision },
+        signal,
+      );
     });
   }
   function usePlan() {
@@ -274,77 +313,93 @@ export function CoachingScreen(props: Props) {
       ? (errors[lastReceipt.error] ?? 'The request did not finish. Your earlier work is saved.')
       : '';
 
+  const canCreate = draft?.sharing || !!draft?.savedPlanId;
+  const proposal = draft?.proposedPlan;
+  const composer = !draft?.savedPlanId && (!proposal || refining || !!local.text.trim());
+  const availableStart = draft?.week?.dates[0] ?? start;
+  const open = (callback: () => void) => {
+    interrupt();
+    callback();
+  };
+
   return (
     <Page
-      onAccount={
-        props.onAccount
-          ? () => {
-              interrupt();
-              props.onAccount?.();
-            }
-          : undefined
-      }
-      onBack={() => {
-        interrupt();
-        props.onBack();
-      }}
-      backLabel={props.backLabel ?? 'Back to setup'}
+      onAccount={props.onAccount ? () => open(props.onAccount!) : undefined}
+      onBack={props.onBack ? () => open(props.onBack!) : undefined}
+      backLabel={props.backLabel}
     >
       <Text accessibilityRole="header" style={ui.title}>
         Plan with a coach
       </Text>
-      {draft?.sharing && (
-        <Action label="Stop coaching sharing" secondary compact onPress={() => consent(false)} />
-      )}
       {sharingStopped && (
         <Text accessibilityLiveRegion="polite" style={ui.copy}>
           Coaching sharing is off.
         </Text>
       )}
-      {draft?.savedPlanId && !draft.sharing && (
-        <View style={ui.panel}>
-          {paragraph(coachingDisclosure)}
-          <Action
-            label="Allow coaching sharing"
-            disabled={busy}
-            secondary
-            onPress={() => consent(true)}
-          />
-        </View>
-      )}
       {notice || failure ? <Notice error>{notice || failure}</Notice> : null}
+      {guidedDraftFound && props.onGuidedSetup && (
+        <Action
+          label="Resume guided setup"
+          onPress={() => open(() => props.onGuidedSetup?.(true))}
+        />
+      )}
       {!ready && !busy && (
-        <Action label="Check saved conversation" onPress={() => void perform('')} />
+        <Action label="Check saved conversation" onPress={() => void refresh()} />
       )}
       {busy && (
         <Text accessibilityLiveRegion="polite" style={ui.copy}>
           {phase || 'Checking your saved coaching work…'}
         </Text>
       )}
-      {draft?.proposedPlan && (
+      {proposal && (
         <View style={ui.panel}>
           <Text accessibilityRole="header" style={ui.section}>
-            Latest proposal
+            Your plan
           </Text>
-          <WorkoutMarkdown source={draft.proposedPlan} coaching />
-          <Action
-            label={history ? 'Hide conversation history' : 'Show conversation history'}
-            secondary
-            compact
-            onPress={() => setHistory(!history)}
-          />
+          <WorkoutMarkdown source={proposal} coaching />
+          {draft && !pending && !busy && (canCreate || draft.week) && (
+            <>
+              {availableStart && paragraph(`Week of ${dateLabel(availableStart, true)}`)}
+              {draft.savedPlanId
+                ? paragraph('Open your saved week. This uses no AI.')
+                : !draft.sharing
+                  ? paragraph('Your workouts are saved.')
+                  : draft.week
+                    ? paragraph(
+                        'One metered OpenAI request prepares your saved workouts for tracking.',
+                      )
+                    : paragraph(
+                        'Two metered OpenAI requests create your workouts and prepare them for tracking.',
+                      )}
+              {canCreate && (
+                <Action
+                  label={
+                    draft.savedPlanId
+                      ? 'Open saved week'
+                      : draft.week
+                        ? 'Finish creating week'
+                        : 'Create week'
+                  }
+                  disabled={(!draft.savedPlanId && !!local.text.trim()) || (!draft.week && !start)}
+                  onPress={usePlan}
+                />
+              )}
+              {draft.week && !draft.savedPlanId && (
+                <>
+                  <Action
+                    label={showWeekText ? 'Hide saved workouts' : 'Show saved workouts'}
+                    secondary
+                    compact
+                    onPress={() => setShowWeekText(!showWeekText)}
+                  />
+                  {showWeekText && <WorkoutMarkdown source={draft.week.text} coaching />}
+                </>
+              )}
+            </>
+          )}
         </View>
       )}
-      {history &&
-        draft?.messages.map((message, index) => (
-          <View key={index} style={ui.panel}>
-            <Text accessibilityRole="header" style={ui.label}>
-              {message.role === 'user' ? 'You' : 'Coach'}
-            </Text>
-            <WorkoutMarkdown source={message.content} coaching />
-          </View>
-        ))}
-      {!draft?.savedPlanId && (
+      {composer && !guidedDraftFound && (
         <>
           <TextInput
             accessibilityLabel="Message to coach"
@@ -361,35 +416,17 @@ export function CoachingScreen(props: Props) {
               )
             }
           />
-          {ready && !draft?.sharing ? (
-            <View style={ui.panel}>
-              {paragraph(coachingDisclosure)}
-              <Action
-                label="Allow sharing with OpenAI"
-                disabled={busy}
-                onPress={() => consent(true)}
-              />
-              <Action
-                label="Not now"
-                secondary
-                onPress={() => {
-                  interrupt();
-                  props.onBack();
-                }}
-              />
-            </View>
-          ) : (
-            <Action
-              label="Send message"
-              busy={busy}
-              disabled={!ready || pending || !local.text.trim()}
-              onPress={sendMessage}
-            />
-          )}
+          {ready && !draft?.sharing && paragraph(coachingDisclosure)}
+          <Action
+            label={ready && !draft?.sharing ? 'Allow sharing & send' : 'Send'}
+            busy={busy}
+            disabled={!ready || pending || !local.text.trim()}
+            onPress={sendMessage}
+          />
         </>
       )}
       {pending && !busy && (
-        <Action label="Check request status" secondary onPress={() => void perform('')} />
+        <Action label="Check request status" secondary onPress={() => void refresh()} />
       )}
       {missingReceipt && !busy && (
         <>
@@ -405,63 +442,100 @@ export function CoachingScreen(props: Props) {
           />
         </>
       )}
-      {draft?.proposedPlan && !pending && !busy && (draft.sharing || draft.week) && (
-        <View style={ui.panel}>
-          {!draft.week && start && (
+      {((props.onGuidedSetup && !guidedDraftFound) || draft?.sharing || proposal) && (
+        <Action
+          label={optionsOpen ? 'Hide coaching options' : 'Coaching options'}
+          secondary
+          compact
+          onPress={() => setOptionsOpen(!optionsOpen)}
+        />
+      )}
+      {optionsOpen && (
+        <>
+          {draft && proposal && !busy && !pending && (
             <>
-              <Text accessibilityRole="header" style={ui.label}>
-                Week start
-              </Text>
-              {draft.starts.map((date) => (
+              {!draft.week && canCreate && draft.starts.length > 1 && (
                 <Action
-                  key={date}
-                  label={dateLabel(date, true)}
+                  label={changeStart ? 'Done changing date' : 'Change start date'}
                   secondary
-                  selected={start === date}
-                  onPress={() => setStart(date)}
+                  compact
+                  onPress={() => setChangeStart(!changeStart)}
                 />
-              ))}
+              )}
+              {changeStart &&
+                !draft.week &&
+                canCreate &&
+                draft.starts.map((date) => (
+                  <Action
+                    key={date}
+                    label={dateLabel(date, true)}
+                    secondary
+                    compact
+                    selected={date === start}
+                    onPress={() => {
+                      setStart(date);
+                      setChangeStart(false);
+                    }}
+                  />
+                ))}
+              {proposal && !draft?.savedPlanId && !composer && !busy && !pending && (
+                <Action
+                  label="Refine the plan"
+                  secondary
+                  compact
+                  onPress={() => setRefining(true)}
+                />
+              )}
             </>
           )}
-          {draft.savedPlanId
-            ? paragraph('Open your saved week. This uses no AI.')
-            : draft.week && !draft.sharing
-              ? paragraph('Your workouts are saved. You can read them below.')
-              : draft.week
-                ? paragraph(
-                    'Your workouts are saved. One metered OpenAI request prepares them for tracking and opens the week.',
-                  )
-                : paragraph(
-                    'Two metered OpenAI requests create your workouts and prepare them for tracking. Your week starts automatically.',
-                  )}
-          {!draft.savedPlanId &&
-            !!local.text.trim() &&
-            paragraph('Send or clear your unsent edit before using this plan.')}
-          {(draft.sharing || draft.savedPlanId) && (
+          {props.onGuidedSetup && !guidedDraftFound && (
             <Action
-              label={
-                draft.savedPlanId
-                  ? 'Open saved week'
-                  : draft.week
-                    ? 'Finish setting up this week'
-                    : 'Use this plan'
-              }
-              disabled={(!draft.savedPlanId && !!local.text.trim()) || (!draft.week && !start)}
-              onPress={usePlan}
+              label="Guided setup"
+              secondary
+              compact
+              onPress={() => open(props.onGuidedSetup!)}
             />
           )}
-          {draft.week && !draft.savedPlanId && (
-            <>
-              <Action
-                label={showWeekText ? 'Hide saved workouts' : 'Show saved workouts'}
-                secondary
-                compact
-                onPress={() => setShowWeekText(!showWeekText)}
-              />
-              {showWeekText && <WorkoutMarkdown source={draft.week.text} coaching />}
-            </>
+          {proposal && (
+            <Action
+              label={history ? 'Hide conversation history' : 'Show conversation history'}
+              secondary
+              compact
+              onPress={() => setHistory(!history)}
+            />
           )}
-        </View>
+          {draft?.sharing ? (
+            <Action
+              label="Stop coaching sharing"
+              secondary
+              compact
+              onPress={() => consent(false)}
+            />
+          ) : (
+            proposal &&
+            !composer && (
+              <>
+                {paragraph(coachingDisclosure)}
+                <Action
+                  label="Allow coaching sharing"
+                  disabled={busy}
+                  secondary
+                  compact
+                  onPress={() => consent(true)}
+                />
+              </>
+            )
+          )}
+          {history &&
+            draft?.messages.map((message, index) => (
+              <View key={index} style={ui.panel}>
+                <Text accessibilityRole="header" style={ui.label}>
+                  {message.role === 'user' ? 'You' : 'Coach'}
+                </Text>
+                <WorkoutMarkdown source={message.content} coaching />
+              </View>
+            ))}
+        </>
       )}
     </Page>
   );

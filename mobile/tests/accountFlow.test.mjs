@@ -9372,3 +9372,250 @@ test('an unchanged foreground check lets callers keep their original credential 
   });
   assert.equal(await waiting, 'same-token');
 });
+
+const coachingReply = (draft) => ({
+  ok: true,
+  status: 200,
+  json: async () => structuredClone({ draft }),
+});
+const draftForCoaching = () => ({
+  revision: 1,
+  sharing: true,
+  messages: [],
+  proposedPlan: null,
+  week: null,
+  starts: ['2026-09-28', '2026-10-05'],
+  savedPlanId: null,
+  receipts: [],
+});
+
+test('after profile setup, one consent-and-send and one Create week reach a trackable week', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  resetAuth({ ...alice, user: { ...alice.user, id: 'coach-prompt-first' } });
+  const { saved } = await batchDocumentState();
+  const { journalDocumentFixture } =
+    await import('../../backend/src/tests/fixtures/documentPlanFixture.ts');
+  const { documentOverview } = await import('../../backend/src/shared/documentPlanContract.ts');
+  const plan = saved.plans[0];
+  const document = journalDocumentFixture(plan.dates);
+  Object.assign(plan, {
+    schemaVersion: 'document-week-v4',
+    documentOverview: documentOverview(document),
+  });
+  saved.coaching = true;
+  saved.coachingAvailable = true;
+  let profileSaved = false,
+    draft = null;
+  const writes = [];
+  const prompt = 'Run three days and lift twice.';
+  const response = (value) => ({ ok: true, status: 200, json: async () => structuredClone(value) });
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path === '/profile') return response({ profile: profileSaved ? payload : null });
+    if (path === '/profile-intake') {
+      profileSaved = true;
+      return response({ message: 'User Data Saved' });
+    }
+    if (path === '/training')
+      return response(
+        draft?.savedPlanId ? saved : { summary: null, plans: [], coachingAvailable: true },
+      );
+    if (path === '/coaching') return coachingReply(draft);
+    if (path === '/coaching/consent') {
+      writes.push('consent');
+      assert.equal(JSON.parse(options.body).granted, true);
+      draft = draftForCoaching();
+      return coachingReply(draft);
+    }
+    if (path === '/coaching/commands') {
+      const command = JSON.parse(options.body);
+      assert.equal(command.revision, draft.revision);
+      writes.push(command.kind);
+      if (command.kind === 'send') {
+        assert.equal(command.text, prompt);
+        draft.proposedPlan = 'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday.';
+        draft.messages = [
+          { role: 'user', content: prompt },
+          { role: 'assistant', content: draft.proposedPlan },
+        ];
+      } else if (command.kind === 'week') {
+        assert.equal(command.start, '2026-10-05');
+        draft.week = { dates: plan.dates, text: 'Monday easy run. Tuesday strength.' };
+      } else if (command.kind === 'format') {
+        draft.savedPlanId = plan.id;
+      }
+      draft.revision += 2;
+      draft.receipts.push({ id: command.operationId, kind: command.kind, status: 'completed' });
+      return coachingReply(draft);
+    }
+    if (path === '/training/accept') {
+      writes.push('accept');
+      assert.deepEqual(JSON.parse(options.body), {
+        planId: plan.id,
+        summaryRevision: 1,
+        planRevision: 1,
+      });
+      Object.assign(plan, {
+        documentPlan: document,
+        reviewState: 'accepted',
+        acceptedAt: '2026-10-05T12:00:00Z',
+      });
+      saved.onboarded = true;
+      return response(saved);
+    }
+    if (path === '/workout-journal/session-states')
+      return response({ planId: plan.id, revision: 1, sessions: [] });
+    throw Error('Unexpected path ' + path);
+  };
+  const screen = await mount();
+  t.after(async () => act(async () => screen.unmount()));
+  for (const [label, value] of [
+    ['First name', 'Alex'],
+    ['Last name', 'Example'],
+    ['Height (feet)', '5'],
+    ['Height (inches)', '8'],
+    ['Weight (lb)', '155.5'],
+  ])
+    await act(async () => input(screen, label).props.onChangeText(value));
+  await chooseBirthday(screen, '1997-01-01');
+  await act(async () => press(screen, 'Select gender'));
+  await act(async () => press(screen, 'Male'));
+  await act(async () => {
+    press(screen, 'Submit profile');
+    await flush();
+  });
+  assert.doesNotMatch(text(screen), /Before we begin|Try conversational planning/);
+  assert.ok(input(screen, 'Message to coach'));
+  assert.match(text(screen), /send your coaching messages and replies to OpenAI/);
+  assert.equal(input(screen, 'Allow sharing & send').props.disabled, true);
+  await act(async () => input(screen, 'Message to coach').props.onChangeText(prompt));
+  await act(async () => {
+    press(screen, 'Allow sharing & send');
+    press(screen, 'Allow sharing & send');
+    await flush();
+  });
+  assert.deepEqual(writes, ['consent', 'send']);
+  assert.match(text(screen), /Run Monday, Wednesday and Saturday/);
+  assert.match(text(screen), /Two metered OpenAI requests/);
+  assert.ok(input(screen, 'Coaching options'));
+  for (const label of [
+    'Send',
+    'Change start date',
+    'Refine the plan',
+    'Show conversation history',
+    'Stop coaching sharing',
+    'Guided setup',
+  ])
+    assert.equal(screen.root.findAllByProps({ accessibilityLabel: label }).length, 0, label);
+
+  assert.doesNotMatch(text(screen), /Choose a week|Use this plan|Format week for tracking/);
+  await act(async () => {
+    press(screen, 'Create week');
+    await flush();
+  });
+  assert.deepEqual(writes, ['consent', 'send', 'week', 'format', 'accept']);
+  assert.equal(plan.reviewState, 'accepted');
+  assert.ok(input(screen, 'Session 1 on 2026-10-05'));
+});
+
+test('leaving while first consent is in flight preserves the typed prompt and never sends it on return', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { CoachingScreen } = await import('../src/features/coaching/CoachingScreen.tsx');
+  const prompt = 'Help me build running endurance.';
+  let approve,
+    draft = null,
+    paid = 0;
+  globalThis.fetch = async (url) => {
+    if (url.endsWith('/consent'))
+      return new Promise((resolve) => {
+        approve = resolve;
+      });
+    if (url.endsWith('/commands')) paid++;
+    return coachingReply(draft);
+  };
+  const screen = await mount(() =>
+    React.createElement(CoachingScreen, {
+      userId: 'consent-interruption',
+      accessToken: async () => 'alice-token',
+      onReview() {},
+    }),
+  );
+  t.after(async () => act(async () => screen.unmount()));
+  await act(async () => input(screen, 'Message to coach').props.onChangeText(prompt));
+  await act(async () => {
+    press(screen, 'Allow sharing & send');
+    await flush();
+  });
+  await act(async () => {
+    for (const listener of globalThis.__fitquestAppStateListeners) listener('background');
+    draft = draftForCoaching();
+    approve(coachingReply(draft));
+    await flush();
+    for (const listener of globalThis.__fitquestAppStateListeners) listener('active');
+    await flush();
+  });
+  assert.equal(paid, 0);
+  assert.equal(input(screen, 'Message to coach').props.value, prompt);
+  assert.ok(input(screen, 'Send'));
+});
+
+test('guided intake already on this device stays available and a remote one blocks paid coaching without losing the prompt', async () => {
+  const { privateCoachingDrafts } =
+    await import('../src/features/onboarding/onboardingDraftStorage.ts');
+  for (const local of [true, false]) {
+    globalThis.__fitquestSecure.clear();
+    const userId = local ? 'guided-local' : 'guided-remote';
+    resetAuth({ ...alice, user: { ...alice.user, id: userId } });
+    const guided = onboardingFixture();
+    if (local)
+      await privateDrafts.write(userId, {
+        conversationId: guided.id,
+        text: 'Existing answer',
+        pending: null,
+        savedAt: Date.now(),
+      });
+    let consent = 0,
+      coachingReads = 0,
+      paid = 0;
+    const response = (value) => ({ ok: true, status: 200, json: async () => value });
+    globalThis.fetch = async (url) => {
+      if (url.endsWith('/profile')) return response({ profile: payload });
+      if (url.endsWith('/training'))
+        return response({ summary: null, plans: [], coachingAvailable: true });
+      if (url.endsWith('/coaching')) {
+        coachingReads++;
+        return coachingReply(null);
+      }
+      if (url.endsWith('/coaching/consent')) {
+        consent++;
+        return { ok: false, status: 409, json: async () => ({ code: 'coaching_existing_draft' }) };
+      }
+      if (url.endsWith('/coaching/commands')) paid++;
+      if (url.endsWith('/onboarding')) return response(guided);
+      throw Error('Unexpected path');
+    };
+    const screen = await mount();
+    try {
+      if (local) {
+        assert.match(text(screen), /Before we begin/);
+        assert.equal(coachingReads, 0);
+        assert.equal((await privateDrafts.read(userId)).text, 'Existing answer');
+      } else {
+        await act(async () =>
+          input(screen, 'Message to coach').props.onChangeText('Keep this prompt.'),
+        );
+        await act(async () => {
+          press(screen, 'Allow sharing & send');
+          await flush();
+        });
+        assert.equal(consent, 1);
+        assert.equal(paid, 0);
+        await act(async () => press(screen, 'Resume guided setup'));
+        assert.match(text(screen), /Before we begin/);
+        assert.equal((await privateCoachingDrafts.read(userId)).text, 'Keep this prompt.');
+      }
+    } finally {
+      await act(async () => screen.unmount());
+    }
+  }
+});
