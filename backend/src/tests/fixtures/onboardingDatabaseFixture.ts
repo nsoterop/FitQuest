@@ -2205,6 +2205,7 @@ export async function verifyOnboardingDatabase(
     },
   );
   await verifyCoachingWeekDatabase(t, owner, pool, profiles);
+  await verifySchedulerDatabase(t, owner, pool, profiles, true);
   await t.test(
     'evaluation cap migration preserves accounting and keeps the hosted lifetime gate',
     async () => {

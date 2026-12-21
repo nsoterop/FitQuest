@@ -281,7 +281,9 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
     const { coaching, ...storedSummary } = s ?? {};
     return {
       summary: s ? storedSummary : null,
-      ...(coaching === true ? { coaching: true } : {}),
+      ...(coaching === true
+        ? { coaching: true, coachingSharing: (await coachingPermission(c, a)) !== undefined }
+        : {}),
       plans,
       onboarded,
       nextOffset,
@@ -597,9 +599,10 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
     )
       return;
     const s = (
-      await c.query('SELECT time_zone FROM fitquest.training_summaries WHERE user_id=$1', [
-        a.userId,
-      ])
+      await c.query(
+        "SELECT time_zone,to_jsonb(s)->'coaching_source' AS coaching_source FROM fitquest.training_summaries s WHERE user_id=$1",
+        [a.userId],
+      )
     ).rows[0];
     if (
       !s ||
@@ -611,6 +614,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
       ).rowCount
     )
       return;
+    if (s.coaching_source && (await coachingPermission(c, a)) === undefined) return;
     await c.query(
       `INSERT INTO fitquest.weekly_schedules(user_id,enabled,revision,time_zone,enabled_at,auto_enrolled) VALUES($1,true,1,$2,$3,true)
       ON CONFLICT(user_id) ${reenable ? `DO UPDATE SET enabled=true,revision=weekly_schedules.revision+1,time_zone=EXCLUDED.time_zone,enabled_at=EXCLUDED.enabled_at,auto_enrolled=true,error_code=NULL WHERE weekly_schedules.enabled OR weekly_schedules.auto_enrolled` : 'DO NOTHING'}`,
@@ -641,6 +645,14 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
             throw new OnboardingError(409, 'planning_consent_required');
           if (!hasHistoryConsent(p.history_consent))
             throw new OnboardingError(409, 'history_consent_required');
+          if (s.coaching_source) {
+            if (!hasRecurringPlanningConsent(p.planning_consent))
+              throw new OnboardingError(409, 'planning_consent_required');
+            if (!hasRecurringHistoryConsent(p.history_consent))
+              throw new OnboardingError(409, 'history_consent_required');
+            if ((await coachingPermission(c, a)) === undefined)
+              throw new OnboardingError(409, 'coaching_consent_required');
+          }
           if (
             !(
               await c.query(
@@ -706,7 +718,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
           if (!hasHistoryConsent(p.history_consent))
             throw new OnboardingError(409, 'history_consent_required');
           if (
-            schedule.auto_enrolled &&
+            (schedule.auto_enrolled || s.coaching_source) &&
             (!hasRecurringPlanningConsent(p.planning_consent) ||
               !hasRecurringHistoryConsent(p.history_consent))
           )
@@ -809,11 +821,10 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
           a.userId,
           JSON.stringify(consent),
         ]);
-        if (!request.granted)
-          await c.query(
-            'UPDATE fitquest.weekly_schedules SET enabled=false,revision=revision+1 WHERE user_id=$1 AND enabled AND auto_enrolled',
-            [a.userId],
-          );
+        await c.query(
+          "UPDATE fitquest.weekly_schedules SET enabled=false,revision=revision+1 WHERE user_id=$1 AND enabled AND (auto_enrolled OR EXISTS (SELECT 1 FROM fitquest.training_summaries s WHERE s.user_id=$1 AND jsonb_typeof(to_jsonb(s)->'coaching_source')='object'))",
+          [a.userId],
+        );
         return view(c, a);
       }),
     ensureNextWeek: (a: Account, r: { operationId: string; changes: string }, now = new Date()) =>
@@ -936,9 +947,9 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
             JSON.stringify(history),
           ]);
         }
-        if (!request.granted)
+        if (!request.granted || !recurring)
           await c.query(
-            'UPDATE fitquest.weekly_schedules SET enabled=false,revision=revision+1 WHERE user_id=$1 AND enabled AND auto_enrolled',
+            "UPDATE fitquest.weekly_schedules SET enabled=false,revision=revision+1 WHERE user_id=$1 AND enabled AND (auto_enrolled OR EXISTS (SELECT 1 FROM fitquest.training_summaries s WHERE s.user_id=$1 AND jsonb_typeof(to_jsonb(s)->'coaching_source')='object'))",
             [a.userId],
           );
         else if (recurring) await enrollAutomatic(c, a, true);
@@ -968,7 +979,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
             : null;
           scheduledAllowed =
             !!dates && dates[0] === w.input.dates[0] && Number(row.revision) === w.scheduleRevision;
-          if (row?.auto_enrolled)
+          if (row?.auto_enrolled || w.coachingConsentRevision !== undefined)
             scheduledAllowed &&=
               hasRecurringPlanningConsent(p.planning_consent) &&
               hasRecurringHistoryConsent(p.history_consent);
@@ -1085,7 +1096,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
             "UPDATE fitquest.training_generations SET feedback=NULL WHERE user_id=$1 AND plan_id=$2 AND status<>'pending'",
             [a.userId, r.planId],
           );
-          if (!s.coaching_source) await enrollAutomatic(c, a);
+          await enrollAutomatic(c, a);
           return view(c, a);
         }
         if (p.schema_version === completePlanVersion) {

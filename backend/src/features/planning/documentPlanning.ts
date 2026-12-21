@@ -1,6 +1,6 @@
 import { athleteDataPolicy } from '../../ai/athleteDataPolicy.js';
 import {
-  newWeekVarietyRules,
+  nextWeekProgressionRules,
   progressRules,
   stableProgress,
 } from '../weekly-planning/progressContext.js';
@@ -192,7 +192,7 @@ export function prepareDocument(provider: OnboardingProvider, input: PlanningInp
     loggingInstruction,
     'Add logging display hints version 1 without changing your exercise choices or arrangement: known setCount, rep/load ranges with explicit units and weight basis, and optional description/technique guidance. Use null for unknown or inapplicable values. Do not infer total versus per-dumbbell/per-hand load when unspecified. Keep essential sets, reps, rest, side, effort and load meaning in the faithful readable prescription; use description for additional technique guidance. Suggestions are prescriptions, never performed results. No separate extraction or repair request is available.',
     ...(input.progress ? [progressRules] : []),
-    ...(input.progress && !input.documentReview ? [newWeekVarietyRules] : []),
+    ...(input.progress && !input.documentReview ? [nextWeekProgressionRules] : []),
     ...(input.documentReview
       ? [
           'Revise the saved week according to the athlete feedback. Preserve the work they ask to keep and return the complete updated week.',

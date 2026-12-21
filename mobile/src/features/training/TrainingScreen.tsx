@@ -92,6 +92,7 @@ function AccountTrainingScreen({
     [feedback, setFeedback] = useState('');
   const alive = useRef(true),
     pending = useRef<AbortController | null>(null),
+    quietRequest = useRef<AbortController | null>(null),
     token = useRef(accessToken),
     ended = useRef(onSessionEnded);
   token.current = accessToken;
@@ -109,6 +110,7 @@ function AccountTrainingScreen({
   const lastToday = useRef(localToday(initialState?.summary?.timeZone));
   const [nutritionOpened, setNutritionOpened] = useState(initialTab === 'nutrition');
   const [completionRefresh, setCompletionRefresh] = useState(0);
+  const [foregroundCompletionRefresh, setForegroundCompletionRefresh] = useState(0);
   useEffect(() => {
     if (tab === 'nutrition') setNutritionOpened(true);
   }, [tab]);
@@ -128,7 +130,7 @@ function AccountTrainingScreen({
     const subscription = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
         refresh(true);
-        setCompletionRefresh((n) => n + 1);
+        setForegroundCompletionRefresh((n) => n + 1);
       }
     });
     return () => {
@@ -184,12 +186,19 @@ function AccountTrainingScreen({
         body?: unknown,
       ) => Promise<TrainingState>,
     ) => Promise<void>,
+    quiet = false,
   ) {
-    if (pending.current) return;
+    if (pending.current) {
+      if (quiet || pending.current !== quietRequest.current) return;
+      pending.current.abort();
+    }
     const c = new AbortController();
+    quietRequest.current = quiet ? c : null;
     pending.current = c;
-    setBusy(true);
-    setError('');
+    if (!quiet) {
+      setBusy(true);
+      setError('');
+    }
     const timer = setTimeout(() => c.abort(), 210000);
     let methodUsed = 'GET';
     try {
@@ -200,7 +209,7 @@ function AccountTrainingScreen({
         methodUsed = method;
         const next = await trainingRequest(path, method, body, t, c.signal);
         if (!alive.current || c.signal.aborted) throw Error();
-        if (next.summary?.sourceConversation)
+        if (!quiet && next.summary?.sourceConversation)
           await privateDrafts.clear(userId, next.summary.sourceConversation);
         if (!alive.current || c.signal.aborted || pending.current !== c) throw Error();
         update(
@@ -223,14 +232,14 @@ function AccountTrainingScreen({
           setTab('today');
           setWorkout(null);
         }
-        if (method === 'GET') setBlocked(false);
+        if (method === 'GET' && !quiet) setBlocked(false);
         return next;
       };
       await work(request);
     } catch (e) {
       if (alive.current && pending.current === c) {
         if (e instanceof TrainingError && e.code === 'session_ended') ended.current?.();
-        else {
+        else if (!quiet) {
           const unknown =
             c.signal.aborted || !(e instanceof TrainingError) || e.code === 'unavailable';
           const stale =
@@ -252,6 +261,7 @@ function AccountTrainingScreen({
       clearTimeout(timer);
       if (pending.current === c) {
         pending.current = null;
+        quietRequest.current = null;
         if (alive.current) setBusy(false);
       }
     }
@@ -260,7 +270,7 @@ function AccountTrainingScreen({
     if (!pending.current && !feedback.trim() && !journalOpen)
       void run(async (request) => {
         await request('', 'GET');
-      });
+      }, true);
   };
   useEffect(() => {
     if (refreshVersion) {
@@ -288,6 +298,7 @@ function AccountTrainingScreen({
     accessToken,
     onSessionEnded,
     refreshVersion: `${refreshVersion ?? 0}:${completionRefresh}`,
+    warmRefreshVersion: foregroundCompletionRefresh,
   });
   const openWorkout = (plan: TrainingPlan | undefined, selection: WorkoutSelection) => {
     if (plan?.reviewState === 'accepted') {
@@ -490,7 +501,8 @@ function AccountTrainingScreen({
           setTab('week');
         }}
         onRequest={async (path, method, body) => {
-          if (pending.current) throw new TrainingError('unavailable');
+          if (pending.current && pending.current !== quietRequest.current)
+            throw new TrainingError('unavailable');
           let result: TrainingState | undefined;
           await run(async (request) => {
             const next = await request(path, method, body);
@@ -544,7 +556,7 @@ function AccountTrainingScreen({
       )}
       {state?.summary && (
         <>
-          {!hasRecurringPlanningConsent(state.consent) && (
+          {!(onboarded && state.coaching) && !hasRecurringPlanningConsent(state.consent) && (
             <PlanningPermission
               consent={state.consent}
               historyConsent={state.historyConsent}

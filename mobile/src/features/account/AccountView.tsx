@@ -14,6 +14,7 @@ export function AccountView({
   onBack,
   onSignOut,
   onReset,
+  checkingReset = false,
   onSessionEnded,
   onJournal,
 }: {
@@ -23,6 +24,7 @@ export function AccountView({
   onBack: () => void;
   onSignOut: () => void;
   onReset: () => void;
+  checkingReset?: boolean;
   onSessionEnded: () => void;
   onJournal?: () => void;
 }) {
@@ -161,7 +163,11 @@ export function AccountView({
               {acknowledged ? '☑' : '☐'} I understand this is permanent
             </Text>
           </Pressable>
-          <Action label="Permanently reset my data" disabled={!acknowledged} onPress={onReset} />
+          <Action
+            label="Permanently reset my data"
+            disabled={!acknowledged || checkingReset}
+            onPress={onReset}
+          />
           <Action label="Cancel" secondary onPress={() => setView('account')} />
         </>
       ) : view === 'signout' ? (

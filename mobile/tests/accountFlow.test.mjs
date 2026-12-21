@@ -6340,7 +6340,7 @@ test('saved nullable hints prefill blue editable ranges, seed v2 rows and keep p
     screen = await mountJournal(j);
   t.after(async () => act(async () => screen.unmount()));
   assert.equal(input(screen, 'Dumbbell squat · set 3 · Reps').props.value, '8–12');
-  const weight = input(screen, 'Dumbbell squat · set 1 · Weight (lb)');
+  const weight = input(screen, 'Dumbbell squat · set 1 · Per hand (lb)');
   assert.equal(weight.props.value, '20');
   assert.equal(weight.props.editable, true);
   assert.equal(weight.props.selectTextOnFocus, true);
@@ -6353,9 +6353,9 @@ test('saved nullable hints prefill blue editable ranges, seed v2 rows and keep p
   assert(!renderedTrainingText(screen).includes(prescription));
   assert((await exerciseInfoText(screen, 'Dumbbell squat')).includes(prescription));
   assert(!renderedTrainingText(screen).includes(prescription));
-  await journalEdit(screen, 'Dumbbell squat · set 1 · Weight (lb)', '25');
+  await journalEdit(screen, 'Dumbbell squat · set 1 · Per hand (lb)', '25');
   assert.equal(
-    input(screen, 'Dumbbell squat · set 1 · Weight (lb)').props.selectTextOnFocus,
+    input(screen, 'Dumbbell squat · set 1 · Per hand (lb)').props.selectTextOnFocus,
     false,
   );
   assert.equal(server.commands.length, 0);
@@ -8468,11 +8468,17 @@ test('completion failures are retryable without blocking workouts and foreground
     p = saved.plans[0];
   let fail = true,
     complete = true,
+    delayed = false,
+    release,
     writes = 0;
   globalThis.fetch = async (url, options) => {
     if (options.method === 'POST') writes++;
     if (url.includes('/finished-sessions?')) {
       if (fail) throw Error('Invented outage');
+      if (delayed)
+        await new Promise((resolve) => {
+          release = resolve;
+        });
       return {
         status: 200,
         json: async () => ({
@@ -8496,9 +8502,19 @@ test('completion failures are retryable without blocking workouts and foreground
   });
   assert.equal(input(screen, 'Session 1 on 2026-10-05').props.accessibilityValue.text, 'Finished');
   complete = false;
+  delayed = true;
   await act(async () => {
     for (const listener of globalThis.__fitquestAppStateListeners) listener('active');
     await flush();
+    await flush();
+  });
+  assert.equal(input(screen, 'Session 1 on 2026-10-05').props.accessibilityValue.text, 'Finished');
+  assert.doesNotMatch(
+    renderedTrainingText(screen),
+    /Checking workout completion|Loading or generating/,
+  );
+  await act(async () => {
+    release();
     await flush();
   });
   assert.equal(input(screen, 'Session 1 on 2026-10-05').props.accessibilityValue, undefined);
@@ -9432,6 +9448,57 @@ test('an uncertain reset is checked without replay, can be cancelled and preserv
   assert.equal((await privateDrafts.read(owner.user.id)).text, 'Keep this draft');
 });
 
+test('coached Sunday opt-in discloses both permissions and enrolls without generating now', async (t) => {
+  const { NextWeek } = await import('../src/features/weekly-planning/NextWeek.tsx');
+  const { saved } = await batchDocumentState('accepted');
+  saved.coaching = true;
+  saved.coachingSharing = true;
+  saved.schedule = null;
+  const requests = [];
+  const resultingSchedule = {
+    enabled: true,
+    revision: 1,
+    timeZone: 'America/New_York',
+    enabledAt: '2026-10-05T12:00:00Z',
+    lastWeek: null,
+    error: null,
+  };
+  function Week() {
+    const [state, setState] = React.useState(saved);
+    return React.createElement(NextWeek, {
+      userId: 'coached-sunday',
+      state,
+      busy: false,
+      onOpen: () => assert.fail('No plan should open'),
+      onRequest: async (path, method, body) => {
+        requests.push([path, method, body]);
+        assert.equal(path, '/consent');
+        assert.equal(method, 'PUT');
+        const next = { ...state, schedule: resultingSchedule };
+        setState(next);
+        return next;
+      },
+    });
+  }
+  let screen;
+  await act(async () => {
+    screen = TestRenderer.create(React.createElement(Week));
+    await flush();
+  });
+  t.after(async () => act(async () => screen.unmount()));
+  await act(async () => press(screen, 'Enable Sunday planning'));
+  assert.match(renderedTrainingText(screen), /actual workout results/);
+  assert.equal(requests.length, 0);
+  await act(async () => {
+    press(screen, 'Allow OpenAI sharing and enable Sunday planning');
+    await flush();
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0][2].granted, true);
+  assert.equal(typeof requests[0][2].expectedHistoryRevision, 'number');
+  assert.match(renderedTrainingText(screen), /Sunday planning · 9 PM · America\/New_York/);
+});
+
 test('an unchanged foreground check lets callers keep their original credential after verification', async (t) => {
   globalThis.__fitquestSecure.clear();
   const { AccountDataGate } = await import('../src/features/account/AccountDataGate.tsx');
@@ -9450,7 +9517,7 @@ test('an unchanged foreground check lets callers keep their original credential 
       onScope() {},
       children: (value) => {
         scope = value;
-        return React.createElement('View');
+        return React.createElement('Text', {}, 'Current private screen');
       },
     }),
   );
@@ -9474,6 +9541,11 @@ test('an unchanged foreground check lets callers keep their original credential 
     await flush();
   });
   assert.equal(resolved, false);
+  assert.match(renderedTrainingText(screen), /Current private screen/);
+  assert.doesNotMatch(
+    renderedTrainingText(screen),
+    /Loading account|Checking your saved account status/,
+  );
   await act(async () => {
     releaseStatus(initial);
     await flush();

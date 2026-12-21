@@ -215,6 +215,11 @@ export function coachingService(
           draft.revision++;
           draft.consentRevision++;
           await save(client, account, draft);
+          if (!sharing && draft.savedPlanId)
+            await client.query(
+              'UPDATE fitquest.weekly_schedules SET enabled=false,revision=revision+1 WHERE user_id=$1 AND enabled',
+              [account.userId],
+            );
         }
         return { draft: view(draft) };
       }),

@@ -4,9 +4,10 @@ import type { TestContext } from 'node:test';
 import type { Pool } from 'pg';
 import type { ProfileStore } from '../../features/account/profileStore.js';
 import { buildApp } from '../../app.js';
+import { coachingService } from '../../features/coaching/coaching.js';
 import { planningStore } from '../../features/planning/planningStore.js';
 import { planningService } from '../../features/planning/planning.js';
-import { planDates } from '../../features/planning/trainingSummary.js';
+import { planDates, type TrainingSummary } from '../../features/planning/trainingSummary.js';
 import { intakeSummary } from '../../features/onboarding/fixedIntake.js';
 import { journalDocumentFixture } from './documentPlanFixture.js';
 import {
@@ -25,6 +26,7 @@ export async function verifySchedulerDatabase(
   owner: Pool,
   pool: Pool,
   profiles: ProfileStore,
+  coachedOnly = false,
 ) {
   let now = new Date('2026-10-10T16:00:00Z');
   const clock = () => now,
@@ -81,6 +83,90 @@ export async function verifySchedulerDatabase(
       });
     }
     return a;
+  }
+  if (coachedOnly) {
+    await t.test(
+      'coached acceptance enrolls only with both recurring grants and active sharing, with explicit pause and withdrawal retained',
+      async () => {
+        async function coached(share: boolean) {
+          const a = await fresh(false);
+          const state = await store.read(a);
+          const planId = state.plans[0].id;
+          const plan = 'Keep two short strength sessions each week.';
+          const facts = (state.summary!.document as TrainingSummary).map(({ category, text }) => ({
+            category,
+            text,
+            origin: 'model_inference',
+          }));
+          await owner.query(
+            'UPDATE fitquest.training_summaries SET coaching_source=$2,document=$3 WHERE user_id=$1',
+            [a.userId, JSON.stringify({ plan }), JSON.stringify(facts)],
+          );
+          await owner.query('INSERT INTO fitquest.coaching_drafts(user_id,draft) VALUES($1,$2)', [
+            a.userId,
+            JSON.stringify({
+              id: randomUUID(),
+              zone: 'America/New_York',
+              sharing: share,
+              consentRevision: 1,
+              revision: 1,
+              messages: [],
+              week: null,
+              savedPlanId: planId,
+              operations: [],
+            }),
+          ]);
+          return { a, plan, acceptance: { planId, summaryRevision: 1, planRevision: 1 } };
+        }
+        const f = await coached(true);
+        assert.equal((await recurring(f.a)).schedule, null);
+        let state = await store.accept(f.a, f.acceptance);
+        assert.equal(state.coachingSharing, true);
+        assert.equal(state.schedule?.enabled, true);
+        await store.schedule(f.a, {
+          ...permission,
+          enabled: false,
+          expectedRevision: state.schedule!.revision,
+        });
+        assert.equal((await recurring(f.a)).schedule?.enabled, false);
+        state = await store.read(f.a);
+        state = await store.schedule(f.a, {
+          ...permission,
+          expectedRevision: state.schedule!.revision,
+        });
+        assert.equal(state.schedule?.autoEnrolled, false);
+        assert.equal(state.schedule?.enabled, true);
+        now = new Date('2026-10-12T01:00:00Z');
+        const provider = mock();
+        await planningService(bg, provider.p).scheduled(f.a);
+        assert.equal(provider.bodies.length, 1);
+        assert.equal(JSON.parse(JSON.parse(provider.bodies[0]!).input).coachingPlan, f.plan);
+        await store.historyConsent(f.a, {
+          version: historyConsentVersion,
+          scope: historyConsentScope,
+          granted: false,
+          expectedRevision: state.historyConsent.revision,
+        });
+        assert.equal((await store.read(f.a)).schedule?.enabled, false);
+        state = await recurring(f.a);
+        assert.equal(state.schedule?.enabled, false);
+        await store.schedule(f.a, { ...permission, expectedRevision: state.schedule!.revision });
+        await coachingService(pool).consent(f.a, false, 'America/New_York');
+        state = await store.read(f.a);
+        assert.equal(state.coachingSharing, false);
+        assert.equal(state.schedule?.enabled, false);
+        await assert.rejects(
+          store.schedule(f.a, { ...permission, expectedRevision: state.schedule!.revision }),
+          { code: 'coaching_consent_required' },
+        );
+        const unshared = await coached(false);
+        await recurring(unshared.a);
+        assert.equal((await store.accept(unshared.a, unshared.acceptance)).schedule, null);
+        await coachingService(pool).consent(unshared.a, true, 'America/New_York');
+        assert.equal((await store.schedule(unshared.a, permission)).schedule?.enabled, true);
+      },
+    );
+    return;
   }
   await t.test(
     'fresh account grants paired permission through HTTP without dispatch or premature enrollment',

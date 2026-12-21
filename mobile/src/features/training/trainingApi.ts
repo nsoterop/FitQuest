@@ -197,6 +197,7 @@ export const weekComplete = (plan: TrainingPlan) =>
       );
 export type TrainingState = {
   coaching?: true;
+  coachingSharing?: boolean;
   coachingAvailable?: true;
   schedule?: WeeklySchedule | null;
   nextOffset?: number | null;
@@ -598,6 +599,7 @@ function validState(value: unknown): value is TrainingState {
   const s = value as TrainingState;
   return (
     (s.coachingAvailable === undefined || s.coachingAvailable === true) &&
+    (s.coachingSharing === undefined || typeof s.coachingSharing === 'boolean') &&
     (s.schedule == null || validWeeklySchedule(s.schedule)) &&
     (s.historyConsent == null || validHistoryConsent(s.historyConsent)) &&
     (s.nextPlanId === undefined || typeof s.nextPlanId === 'string') &&

@@ -23,7 +23,7 @@ import {
 import { intakeSummary } from '../../features/onboarding/fixedIntake.js';
 import { openAIProvider } from '../../ai/onboardingProvider.js';
 import {
-  newWeekVarietyRules,
+  nextWeekProgressionRules,
   progressRules,
 } from '../../features/weekly-planning/progressContext.js';
 const dates = Array.from({ length: 7 }, (_, i) => `2026-10-${String(i + 5).padStart(2, '0')}`),
@@ -139,7 +139,7 @@ test('document validates only display structure, dates and bounds; arbitrary act
   assert.equal(validDocumentOverview(leaked, dates, 'document-week-v4'), false);
 });
 
-test('new-week requests carry variety guidance and unchanged baseline; saved-week reviews and initial plans do not', async () => {
+test('new-week requests carry progression guidance and unchanged baseline; saved-week reviews and initial plans do not', async () => {
   const baseline = documentFixture(dates),
     baselineBefore = structuredClone(baseline),
     upcomingDates = dates.map((date) =>
@@ -165,11 +165,11 @@ test('new-week requests carry variety guidance and unchanged baseline; saved-wee
     async (_url, options) => {
       calls++;
       const wire = JSON.parse(String(options!.body));
-      assert(wire.instructions.includes(newWeekVarietyRules));
+      assert(wire.instructions.includes(nextWeekProgressionRules));
       assert(wire.instructions.includes(progressRules));
-      assert.match(wire.instructions, /keep a similar high-level structure/);
-      assert.match(wire.instructions, /changing only sets, reps, load or duration does not count/);
-      assert.match(wire.instructions, /never force an unsuitable substitution/);
+      assert.match(wire.instructions, /Prioritize continuity and comparable core lifts/);
+      assert.match(wire.instructions, /Compare confirmed sets, reps and recorded load/);
+      assert.match(wire.instructions, /Variation is optional/);
       assert.deepEqual(JSON.parse(wire.input).progress, progress);
       assert.deepEqual(JSON.parse(wire.input).dates, upcomingDates);
       assert.equal(wire.model, 'gpt-6.1-sol');
@@ -215,12 +215,12 @@ test('new-week requests carry variety guidance and unchanged baseline; saved-wee
       documentReview: { plan: documentFixture(upcomingDates), feedback: 'Keep all exercises.' },
     }).body,
   );
-  assert(!revised.instructions.includes(newWeekVarietyRules));
+  assert(!revised.instructions.includes(nextWeekProgressionRules));
   assert(revised.instructions.includes(progressRules));
   assert.equal(JSON.parse(revised.input).review.feedback, 'Keep all exercises.');
   assert.deepEqual(JSON.parse(revised.input).progress, progress);
   const initial = JSON.parse(prepareDocument(provider, input).body);
-  assert(!initial.instructions.includes(newWeekVarietyRules));
+  assert(!initial.instructions.includes(nextWeekProgressionRules));
   assert(!initial.instructions.includes(progressRules));
   assert.deepEqual(baseline, baselineBefore);
   assert.equal(calls, 1);

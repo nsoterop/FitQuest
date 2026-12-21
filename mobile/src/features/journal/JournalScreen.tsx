@@ -35,6 +35,7 @@ import { JournalExercise } from './JournalExercise';
 import {
   editableJournal,
   loggingFor,
+  journalWeightHeading,
   emptySet,
   restoreJournalDraft,
   finishVisibleSets,
@@ -658,6 +659,10 @@ function JournalEditor({
                         `${g.weight === null ? '—' : weightNumber(g.weight, g.unit, unit)} ${weightLabel(unit)} · ${g.sets ?? '—'} sets · ${g.reps ?? '—'} reps`,
                     )
                     .join('; ')}
+              {r.mode === 'weighted_reps' &&
+              journalWeightHeading(loggingFor(latest, r.id)) !== 'Weight'
+                ? ` · Prescribed basis: ${journalWeightHeading(loggingFor(latest, r.id))}`
+                : ''}
             </Text>
           ))}
           <Action label="Keep my edits on this version" secondary onPress={reapply} />

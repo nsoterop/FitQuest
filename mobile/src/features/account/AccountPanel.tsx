@@ -385,6 +385,7 @@ export function AccountPanel() {
                     }}
                     onSignOut={() => void signOut()}
                     onReset={scope.reset}
+                    checkingReset={scope.checking}
                     onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
                   />
                 )}

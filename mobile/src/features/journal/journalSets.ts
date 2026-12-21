@@ -20,6 +20,16 @@ export const emptySet = (id: () => string, unit: 'lb' | 'kg' = 'lb'): SetGroup =
   removed: false,
   confirmed: false,
 });
+export function journalWeightHeading(hint: ExerciseLogging) {
+  return {
+    per_dumbbell: 'Per dumbbell',
+    per_hand: 'Per hand',
+    barbell_total: 'Total incl. bar',
+    machine_stack: 'Machine stack',
+    assistance: 'Assistance',
+    unspecified: 'Weight',
+  }[hint.load?.basis ?? 'unspecified'];
+}
 export function loggingFor(j: Journal, resultId: string): ExerciseLogging {
   const e = j.snapshot.exercises.find((e) => e.id === resultId);
   if (!e) {

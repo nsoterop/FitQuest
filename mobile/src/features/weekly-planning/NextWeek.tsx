@@ -1,3 +1,11 @@
+import {
+  hasRecurringPlanningConsent,
+  recurringConsentScope,
+  recurringConsentVersion,
+} from '../../../../backend/src/shared/planningConsent';
+import { hasRecurringHistoryConsent } from '../../../../backend/src/shared/progressConsent';
+import { weeklyScheduleVersion } from '../../../../backend/src/shared/weeklyScheduleContract';
+import { PlanningPermission } from '../training/PlanningPermission';
 import { WeeklyScheduleControls } from './WeeklyScheduleControls';
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
@@ -6,7 +14,7 @@ import { productDraftStorage } from '../account/productDraftStorage';
 import { operationId } from '../onboarding/onboardingApi';
 import { JournalField } from '../journal/JournalScreen';
 import { Action, Notice, ui } from '../../components/Design';
-import type { TrainingState } from '../training/trainingApi';
+import { TrainingError, type TrainingState } from '../training/trainingApi';
 const storage = productDraftStorage({
   getItemAsync: (k) => SecureStore.getItemAsync(k),
   setItemAsync: (k, v) =>
@@ -117,11 +125,94 @@ export function NextWeek({
       if (live.current) setSaving(false);
     }
   }
+  const [showSundayPermission, setShowSundayPermission] = useState(false);
+  const recurring =
+    hasRecurringPlanningConsent(state.consent) && hasRecurringHistoryConsent(state.historyConsent);
+  async function changeSunday(enabled: boolean) {
+    if (locked.current || busy) return;
+    locked.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      let next = state;
+      if (enabled && !recurring) {
+        next = await onRequest('/consent', 'PUT', {
+          version: recurringConsentVersion,
+          scope: recurringConsentScope,
+          granted: true,
+          expectedRevision: state.consent?.revision ?? 0,
+          expectedHistoryRevision: state.historyConsent?.revision ?? 0,
+        });
+        if (!live.current) return;
+      }
+      if (!!next.schedule?.enabled !== enabled) {
+        next = await onRequest('/schedule', 'PUT', {
+          version: weeklyScheduleVersion,
+          enabled,
+          expectedRevision: next.schedule?.revision ?? 0,
+        });
+      }
+      if (!live.current) return;
+      if (!!next.schedule?.enabled !== enabled) throw Error('Schedule could not be confirmed');
+      setShowSundayPermission(false);
+    } catch (error) {
+      if (live.current)
+        setError(
+          error instanceof TrainingError && error.code === 'coaching_consent_required'
+            ? 'Allow sharing in your coaching conversation before enabling Sunday planning.'
+            : 'Couldn’t confirm Sunday planning. Check saved sharing permission before trying again.',
+        );
+    } finally {
+      locked.current = false;
+      if (live.current) setSaving(false);
+    }
+  }
   const recoverable = !!draft.changes.trim() || !!draft.operationId;
   const upcoming = state.plans.find((p) => p.weekStart && p.reviewState !== 'accepted');
   return (
     <View style={{ gap: 12 }}>
       <WeeklyScheduleControls schedule={state.schedule} />
+      {state.coaching && state.coachingSharing === false && (
+        <Text style={ui.copy}>
+          Allow sharing in your coaching conversation to enable Sunday planning.
+        </Text>
+      )}
+      {state.coaching &&
+        state.coachingSharing !== false &&
+        (state.schedule?.enabled ? (
+          <Action
+            label="Pause Sunday planning"
+            secondary
+            compact
+            disabled={busy || saving}
+            onPress={() => void changeSunday(false)}
+          />
+        ) : (
+          <Action
+            label={
+              showSundayPermission ? 'Close Sunday planning permission' : 'Enable Sunday planning'
+            }
+            secondary
+            compact
+            disabled={busy || saving}
+            onPress={() =>
+              recurring ? void changeSunday(true) : setShowSundayPermission((shown) => !shown)
+            }
+          />
+        ))}
+      {state.coaching &&
+        state.coachingSharing !== false &&
+        showSundayPermission &&
+        !recurring &&
+        !state.schedule?.enabled && (
+          <PlanningPermission
+            consent={state.consent}
+            historyConsent={state.historyConsent}
+            busy={busy || saving}
+            onChange={() => void changeSunday(true)}
+            sundayOptIn
+          />
+        )}
       {upcoming && (
         <Action
           label="Review upcoming week"

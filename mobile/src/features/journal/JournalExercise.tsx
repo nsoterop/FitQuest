@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react';
 import { Action, colors, ui } from '../../components/Design';
 import { Icon } from '../../components/Icon';
 import { JournalField } from './JournalField';
-import { emptySet, suggestion } from './journalSets';
+import { emptySet, journalWeightHeading, suggestion } from './journalSets';
 import { operationId } from '../onboarding/onboardingApi';
 import { type ExerciseLogging } from '../../../../backend/src/shared/exerciseLogging';
 import type { JournalResult } from '../../../../backend/src/shared/journalContract';
@@ -34,6 +34,7 @@ export function JournalExercise({
     dimensions.fontScale > 1.6 ? Math.round(280 * Math.min(dimensions.fontScale, 2.5)) : undefined;
   const active = r.groups.filter((g) => !g.removed);
   const canAdd = r.groups.length < 24 || r.groups.some((g) => g.removed && g.sets === 1);
+  const weightHeading = journalWeightHeading(hint);
   const [notesOpen, setNotesOpen] = useState(!!r.notes);
   return (
     <>
@@ -64,7 +65,9 @@ export function JournalExercise({
             <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', paddingBottom: 4 }}>
               <Text style={[ui.label, { width: 36 }]}>Set</Text>
               {r.mode === 'weighted_reps' && (
-                <Text style={[ui.label, { flex: 1 }]}>Weight ({weightLabel(unit)})</Text>
+                <Text style={[ui.label, { flex: 1 }]}>
+                  {weightHeading} ({weightLabel(unit)})
+                </Text>
               )}
               <Text style={[ui.label, { flex: 1 }]}>Reps</Text>
             </View>
@@ -109,7 +112,7 @@ export function JournalExercise({
                     return (
                       <View key={f} style={{ flex: 1 }}>
                         <JournalField
-                          label={`${r.name} · set ${i + 1} · ${f === 'weight' ? `Weight (${entry.unit})` : 'Reps'}`}
+                          label={`${r.name} · set ${i + 1} · ${f === 'weight' ? `${weightHeading} (${entry.unit})` : 'Reps'}`}
                           hideLabel
                           value={entry.value}
                           numeric

@@ -13,12 +13,14 @@ export function useWorkoutCompletions({
   accessToken,
   onSessionEnded,
   refreshVersion,
+  warmRefreshVersion = 0,
 }: {
   plan?: TrainingPlan;
   userId: string;
   accessToken: () => Promise<string>;
   onSessionEnded?: () => void;
   refreshVersion: string;
+  warmRefreshVersion?: number;
 }) {
   const planId = plan?.reviewState === 'accepted' ? plan.id : undefined,
     revision = plan?.planRevision,
@@ -85,7 +87,7 @@ export function useWorkoutCompletions({
       clearTimeout(timer);
       c.abort();
     };
-  }, [key, planId, revision]);
+  }, [key, planId, revision, warmRefreshVersion, userId]);
   return {
     completed: saved?.key === key ? saved.completed : empty,
     error: !!key && saved?.key === key && saved.error,

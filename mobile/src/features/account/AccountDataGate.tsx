@@ -46,6 +46,7 @@ export function AccountDataGate({
     id: string;
     accessToken: () => Promise<string>;
     reset: () => void;
+    checking: boolean;
   }) => ReactNode;
 }) {
   const [status, setStatus] = useState<ResetStatus | null>(null);
@@ -65,22 +66,25 @@ export function AccountDataGate({
   const pendingKey = 'account-reset-pending.' + userId;
   const secure = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
-  function manage(action?: PendingReset, cancel = false) {
+  function manage(action?: PendingReset, cancel = false, foreground = false) {
     if (lock.current) return;
-    const checking = verify(action, cancel);
+    const checking = verify(action, cancel, foreground);
     verification.current = checking;
     void checking.finally(() => {
       if (verification.current === checking) verification.current = null;
     });
   }
 
-  async function verify(action?: PendingReset, cancel = false) {
+  async function verify(action?: PendingReset, cancel = false, foreground = false) {
     if (!active.current || lock.current) return;
     lock.current = true;
-    setBusy(true);
-    setError('');
+    const silent = foreground && verifiedNow.current && !action;
     verifiedNow.current = false;
-    setVerified(false);
+    setBusy(true);
+    if (!silent) {
+      setError('');
+      setVerified(false);
+    }
     let saved: PendingReset | null = null;
     try {
       const text = await SecureStore.getItemAsync(pendingKey);
@@ -98,6 +102,7 @@ export function AccountDataGate({
         saved = action;
       }
       if (!active.current) return;
+      if (candidate) setVerified(false);
       setPending(candidate);
       const token = await dependencies.current.accessToken();
       let next: ResetStatus;
@@ -119,6 +124,7 @@ export function AccountDataGate({
       const before = await SecureStore.getItemAsync(versionKey);
       const changed = before !== next.dataVersion;
       if (changed) {
+        setVerified(false);
         observed.current = null;
         setStatus(null);
         await clearProductDrafts(storageId(userId, before));
@@ -144,6 +150,7 @@ export function AccountDataGate({
       if (!active.current) return;
       if (error instanceof ResetError && error.code === 'session_ended')
         dependencies.current.onSessionEnded();
+      setVerified(false);
       setError('Couldn’t verify reset status. Check again when you’re online.');
       if (saved) setPending(saved);
     } finally {
@@ -156,7 +163,7 @@ export function AccountDataGate({
     active.current = true;
     void manage();
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void manage();
+      if (state === 'active') void manage(undefined, false, true);
     });
     return () => {
       active.current = false;
@@ -222,7 +229,11 @@ export function AccountDataGate({
               throw Error('Account data changed');
             return version ? `${token}|${version}` : token;
           },
-          reset: () => void manage({ operationId: operationId(), dataVersion: version }),
+          checking: busy,
+          reset: () => {
+            if (verifiedNow.current && observed.current?.dataVersion === version)
+              manage({ operationId: operationId(), dataVersion: version });
+          },
         })}
       </View>
     </>
