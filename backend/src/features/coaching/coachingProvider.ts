@@ -1,5 +1,5 @@
 import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
-import type { CoachingMessage } from '../../shared/coachingContract.js';
+import type { CoachingCommand, CoachingMessage } from '../../shared/coachingContract.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
 import { checkDocument, documentSchema, loggingInstruction } from '../planning/documentPlanning.js';
 import { checkedSummary, summaryCategories } from '../planning/trainingSummary.js';
@@ -30,11 +30,14 @@ const schema = object({
 });
 
 type FormatSource = { dates: string[]; text: string; reports: string[] };
+const conversationInstructions =
+  "Keep your responses concise, clear and easy to scan. When proposing a plan, focus on the weekly schedule and workout types. Save detailed exercises, explanations and additional advice for when they're requested.";
 
 export function prepareCoaching(
   provider: OnboardingProvider,
   input: CoachingMessage[],
   tokens: number,
+  kind: CoachingCommand['kind'],
   format?: FormatSource,
 ) {
   const body = JSON.stringify({
@@ -55,7 +58,7 @@ export function prepareCoaching(
           text: { format: { type: 'json_schema', name: coachingFormatName, schema, strict: true } },
           input: JSON.stringify(format),
         }
-      : { input }),
+      : { input, ...(kind === 'send' ? { instructions: conversationInstructions } : {}) }),
   });
   const bytes = Buffer.byteLength(body);
   if (bytes > 48_000) throw new OnboardingError(422, 'context_limit');

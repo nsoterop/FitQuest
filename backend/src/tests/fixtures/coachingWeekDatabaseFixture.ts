@@ -110,6 +110,9 @@ export async function verifyCoachingWeekDatabase(
       ];
       const calls: Record<string, unknown>[] = [];
       const usage = { input: 5, output: 8, cached: 0, cacheWrite: 0 };
+      const costs: (typeof usage)[] = [];
+      const conversationInstructions =
+        "Keep your responses concise, clear and easy to scan. When proposing a plan, focus on the weekly schedule and workout types. Save detailed exercises, explanations and additional advice for when they're requested.";
       let finishReply: (result: ProviderResult) => void = () => {};
       let startReply: () => void = () => {};
       const started = new Promise<void>((resolve) => {
@@ -127,9 +130,18 @@ export async function verifyCoachingWeekDatabase(
         prepare: () => {
           throw Error('Do not use fixed-intake prompts');
         },
-        cost: () => 100,
+        cost: (usage) => {
+          costs.push(usage);
+          return 100;
+        },
         call: async (body) => {
           const wire = JSON.parse(body);
+          assert.deepEqual(costs.at(-1), {
+            input: Buffer.byteLength(body),
+            output: wire.max_output_tokens,
+            cached: 0,
+            cacheWrite: 0,
+          });
           calls.push(wire);
           assert.equal(wire.store, false);
           assert.equal(wire.model, 'synthetic-coach');
@@ -138,7 +150,7 @@ export async function verifyCoachingWeekDatabase(
             assert.deepEqual(wire.input, [
               { role: 'user', content: 'Help me train for local trails.' },
             ]);
-            assert.equal(wire.instructions, undefined);
+            assert.equal(wire.instructions, conversationInstructions);
             assert.equal(wire.text, undefined);
             startReply();
             return openReply;
@@ -149,6 +161,7 @@ export async function verifyCoachingWeekDatabase(
               { role: 'assistant', content: proposal },
               { role: 'user', content: correction },
             ]);
+            assert.equal(wire.instructions, conversationInstructions);
             assert.equal(wire.text, undefined);
             return { rawText: revisedProposal, usage };
           }
@@ -161,12 +174,14 @@ export async function verifyCoachingWeekDatabase(
             ]);
             assert.match(wire.input[4].content, new RegExp(dates[0]!));
             assert.match(wire.input[4].content, new RegExp(dates[6]!));
+            assert.equal(wire.instructions, undefined);
             assert.equal(wire.text, undefined);
             return { rawText: weekText, usage };
           }
           assert.equal(wire.text.format.name, 'coaching_week_v1');
           assert.equal(JSON.parse(wire.input).text, weekText);
           assert.equal(typeof wire.instructions, 'string');
+          assert.equal(wire.instructions.includes(conversationInstructions), false);
           if (formatFails) return { failure: 'incomplete', usage };
           const session = (
             title: string,

@@ -248,7 +248,7 @@ export function coachingService(
               }
             : undefined;
         const tokens = tokenLimits[command.kind];
-        const request = prepareCoaching(provider, transcript, tokens, format);
+        const request = prepareCoaching(provider, transcript, tokens, command.kind, format);
         const attempt = randomUUID();
         await client.query(
           `INSERT INTO fitquest.onboarding_attempts
