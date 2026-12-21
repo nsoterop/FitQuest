@@ -4527,7 +4527,7 @@ test('two-stage failures reopen without dispatch and offer only the explicit sta
   }
 });
 
-test('document weeks render all metadata before acceptance, reveal safe Markdown only after free acceptance, and protect revisions/reload', async () => {
+test('document weeks show titles and times before acceptance, reveal safe Markdown only after free acceptance, and protect revisions/reload', async () => {
   const { documentFixture } =
     await import('../../backend/src/tests/fixtures/documentPlanFixture.ts');
   const { documentOverview } = await import('../../backend/src/shared/documentPlanContract.ts');
@@ -4604,9 +4604,8 @@ test('document weeks render all metadata before acceptance, reveal safe Markdown
   assert.equal(generates, 1);
   assert.match(renderedTrainingText(screen).replace(/\s+/g, ' '), /Skill and strength/);
   assert.match(renderedTrainingText(screen).replace(/\s+/g, ' '), /Later easy practice/);
-  assert.match(renderedTrainingText(screen).replace(/\s+/g, ' '), /Evening/);
-  assert.match(renderedTrainingText(screen).replace(/\s+/g, ' '), /About 10–15 min/);
-  assert.match(renderedTrainingText(screen).replace(/\s+/g, ' '), /Optional session/);
+  assert.match(renderedTrainingText(screen).replace(/\s+/g, ' '), /10–15 min/);
+  assert.doesNotMatch(renderedTrainingText(screen), /Evening|Optional session/);
   assert.match(renderedTrainingText(screen).replace(/\s+/g, ' '), /Rest — no planned session/);
   assert.doesNotMatch(
     renderedTrainingText(screen).replace(/\s+/g, ' '),
@@ -5663,7 +5662,8 @@ test('new exercise rows stay private until acceptance, render exact ordered plai
   });
   await act(async () => press(screen, 'Open session 1: Skill and strength'));
   const content = renderedTrainingText(screen);
-  assert.doesNotMatch(content, /Build confident movement|Weekly approach|workoutMarkdown/);
+  assert.match(content, /Build confident movement/);
+  assert.doesNotMatch(content, /Weekly approach|workoutMarkdown/);
   const texts = screen.root
     .findAllByType('Text')
     .map((n) => n.props.children)
@@ -9408,6 +9408,8 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     draft = null;
   const writes = [];
   const prompt = 'Run three days and lift twice.';
+  const followUp = 'Keep Thursday short.';
+  const revised = 'Short strength workout on Thursday.';
   const response = (value) => ({ ok: true, status: 200, json: async () => structuredClone(value) });
   globalThis.fetch = async (url, options) => {
     const path = new URL(url).pathname;
@@ -9432,12 +9434,14 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
       assert.equal(command.revision, draft.revision);
       writes.push(command.kind);
       if (command.kind === 'send') {
-        assert.equal(command.text, prompt);
-        draft.proposedPlan = 'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday.';
-        draft.messages = [
-          { role: 'user', content: prompt },
+        assert.equal(command.text, draft.messages.length ? followUp : prompt);
+        draft.proposedPlan = draft.messages.length
+          ? revised
+          : 'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday.';
+        draft.messages.push(
+          { role: 'user', content: command.text },
           { role: 'assistant', content: draft.proposedPlan },
-        ];
+        );
       } else if (command.kind === 'week') {
         assert.equal(command.start, '2026-10-05');
         draft.week = { dates: plan.dates, text: 'Monday easy run. Tuesday strength.' };
@@ -9499,7 +9503,6 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   assert.match(text(screen), /Two metered OpenAI requests/);
   assert.ok(input(screen, 'Coaching options'));
   for (const label of [
-    'Send',
     'Change start date',
     'Refine the plan',
     'Show conversation history',
@@ -9508,14 +9511,49 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   ])
     assert.equal(screen.root.findAllByProps({ accessibilityLabel: label }).length, 0, label);
 
+  assert.equal(input(screen, 'Send').props.disabled, true);
+  assert.equal(input(screen, 'Message to coach').props.placeholder, 'Reply…');
+  await act(async () => input(screen, 'Message to coach').props.onChangeText(followUp));
+  assert.equal(input(screen, 'Create week').props.disabled, true);
+  await act(async () => {
+    press(screen, 'Send');
+    await flush();
+  });
+  const thread = screen.root
+    .findAllByType('Text')
+    .flatMap((node) => (typeof node.props.children === 'string' ? [node.props.children] : []));
+  const expectedTurns = [
+    prompt,
+    'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday.',
+    followUp,
+    revised,
+  ];
+  assert.deepEqual(
+    thread.filter((value) => expectedTurns.includes(value)),
+    expectedTurns,
+  );
+  assert.equal(
+    screen.root
+      .findAllByType('Pressable')
+      .filter((node) => node.props.accessibilityLabel === 'Create week').length,
+    1,
+  );
   assert.doesNotMatch(text(screen), /Choose a week|Use this plan|Format week for tracking/);
   await act(async () => {
     press(screen, 'Create week');
     await flush();
   });
-  assert.deepEqual(writes, ['consent', 'send', 'week', 'format', 'accept']);
+  assert.deepEqual(writes, ['consent', 'send', 'send', 'week', 'format', 'accept']);
   assert.equal(plan.reviewState, 'accepted');
-  assert.ok(input(screen, 'Session 1 on 2026-10-05'));
+  const card = input(screen, 'Session 1 on 2026-10-05');
+  const session = document.days[0].sessions[0];
+  const { min, max } = session.durationMinutes;
+  assert.deepEqual(
+    card.findAllByType('Text').map((node) => [node.props.children].flat().join('')),
+    [session.title, `${min === max ? min : `${min}–${max}`} min`],
+  );
+  await act(async () => press(screen, 'Session 1 on 2026-10-05'));
+  assert.ok(screen.root.findAllByType('Text').some((node) => node.props.children === session.goal));
 });
 
 test('leaving while first consent is in flight preserves the typed prompt and never sends it on return', async (t) => {

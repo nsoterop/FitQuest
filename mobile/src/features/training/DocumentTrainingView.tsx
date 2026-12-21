@@ -210,7 +210,7 @@ export function DocumentWeek({
             <Pressable
               key={i}
               accessibilityLabel={`Session ${i + 1} on ${d.date}`}
-              accessibilityHint={`${s.title}. ${s.goal}. ${s.timing ?? ''} About ${rangeText(s.durationMinutes)} minutes.${s.optional ? ' Optional session.' : ''}`}
+              accessibilityHint={`${s.title}. About ${rangeText(s.durationMinutes)} minutes.${s.optional ? ' Optional session.' : ''}`}
               accessibilityRole={plan.reviewState === 'accepted' ? 'button' : undefined}
               accessibilityValue={
                 completed.has(completionKey(d.date, i)) ? { text: 'Finished' } : undefined
@@ -230,17 +230,11 @@ export function DocumentWeek({
             >
               <View style={{ flex: 1, gap: 7 }}>
                 <Text style={ui.section}>{s.title}</Text>
-                {completed.has(completionKey(d.date, i)) && <WorkoutCompletionBadge />}
-                <Text style={ui.copy}>{s.goal}</Text>
-                <View style={ui.row}>
-                  <Text style={ui.label}>
-                    {[s.timing, `About ${rangeText(s.durationMinutes)} min`]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </Text>
-                  {s.optional && <Text style={ui.badge}>Optional session</Text>}
-                </View>
+                <Text style={ui.copy}>{rangeText(s.durationMinutes)} min</Text>
               </View>
+              {completed.has(completionKey(d.date, i)) && (
+                <Icon name="square-check" color="#2B7044" />
+              )}
               {plan.reviewState === 'accepted' && (
                 <Icon name="chevron-right" color={colors.action} />
               )}
@@ -279,6 +273,7 @@ export function DocumentWorkout({
         <Text style={ui.badge}>{rangeText(s.durationMinutes)} min</Text>
         {s.optional && <Text style={ui.badge}>Optional session</Text>}
       </View>
+      <Text style={ui.copy}>{s.goal}</Text>
       <View style={ui.divider} />
       <WorkoutContent session={s} />
     </>

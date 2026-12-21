@@ -19,7 +19,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { visibleAnswerOffset } from './conversationViewport';
 
-type Targets = { composer: RefObject<View | null>; question: RefObject<View | null> };
+type Targets = {
+  composer: RefObject<View | null>;
+  question: RefObject<View | null>;
+  preferReplyStart?: boolean;
+};
 type ConversationScroll = { reveal: (targets: Targets, focus?: boolean) => void };
 const ConversationScrollContext = createContext<ConversationScroll>({ reveal() {} });
 export const useConversationScroll = () => useContext(ConversationScrollContext);
@@ -68,6 +72,7 @@ export function ConversationScrollView({
               y,
               height,
               questionTop,
+              !!question && targets.current?.preferReplyStart,
             );
             if (Math.abs(nextOffset - offset.current) > 1)
               scroll.current?.scrollTo({ y: nextOffset, animated: true });

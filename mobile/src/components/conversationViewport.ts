@@ -6,9 +6,13 @@ export function visibleAnswerOffset(
   composerTop: number,
   composerHeight: number,
   questionTop: number,
+  preferReplyStart = false,
 ) {
   const gap = 12;
   const minimum = Math.max(0, composerTop + composerHeight + gap - viewport);
-  const maximum = Math.max(minimum, questionTop - gap);
+  const replyStart = Math.max(0, questionTop - gap);
+  if (preferReplyStart && minimum > replyStart)
+    return Math.max(replyStart, Math.min(current, minimum));
+  const maximum = Math.max(minimum, replyStart);
   return Math.max(minimum, Math.min(current, maximum));
 }

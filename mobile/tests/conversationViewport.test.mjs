@@ -18,3 +18,9 @@ test('long replies stay scrollable; an already-visible composer does not jump on
   assert.equal(visibleAnswerOffset(610, 350, 900, 48, 350), 610);
   assert.equal(visibleAnswerOffset(610, 700, 900, 48, 350), 338);
 });
+
+test('following a long coaching reply starts at the reply, while composer focus still clears the keyboard', () => {
+  assert.equal(visibleAnswerOffset(100, 350, 900, 48, 350, true), 338);
+  assert.equal(visibleAnswerOffset(470, 350, 900, 48, 350, true), 470);
+  assert.equal(visibleAnswerOffset(338, 350, 900, 48, 350), 610);
+});
