@@ -8,7 +8,7 @@ import { Action, Notice, Page, colors, ui } from '../../components/Design';
 import {
   coachingConsentVersion,
   coachingDisclosure,
-  coachingPreviewLimits,
+  coachingPlanExcerpt,
   compactCoachingPreview,
   type CoachingCommand,
   type CoachingExtras,
@@ -90,34 +90,6 @@ async function request(path: string, token: string, signal: AbortSignal, body?: 
   return draft;
 }
 
-function savedPlanExcerpt(text: string) {
-  const { summaryLength, scheduleLines, scheduleLength } = coachingPreviewLimits;
-  const short = (line: string, max: number) =>
-    line.length > max
-      ? line
-          .slice(0, max - 1)
-          .replace(/\s+\S*$/, '')
-          .trimEnd() + '…'
-      : line;
-  const plain = (line: string) =>
-    line
-      .replace(/^[\s#>*|–•-]+/, '')
-      .replace(/[*_`]/g, '')
-      .trim();
-  const lines = text.split(/\r?\n/).map(plain).filter(Boolean);
-  const day =
-    /^(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|day [1-7])(?:\s|:|[–—-]|$)/i;
-  const schedule = lines
-    .filter((line) => day.test(line))
-    .slice(0, scheduleLines)
-    .map((line) => short(line.replace(/\|\s*$/, '').replace(/\s*\|\s*/g, ' · '), scheduleLength));
-  const first = lines[0];
-  return {
-    summary: first && !day.test(first) ? [short(first, summaryLength)] : [],
-    schedule,
-  };
-}
-
 function CoachingPlanMessage({
   source,
   preview,
@@ -129,7 +101,7 @@ function CoachingPlanMessage({
   expanded: boolean;
   toggle: () => void;
 }) {
-  const { summary, schedule } = preview ?? savedPlanExcerpt(source);
+  const { summary, schedule } = preview ?? coachingPlanExcerpt(source);
   return (
     <View style={{ gap: 6 }}>
       {summary.length > 0 && <Text style={ui.copy}>{summary.join(' ')}</Text>}
@@ -439,7 +411,7 @@ export function CoachingScreen(props: Props) {
                 message.role === 'assistant' &&
                 message.replyKind === undefined &&
                 !/[?？]/.test(message.content) &&
-                savedPlanExcerpt(message.content).schedule.length > 0;
+                coachingPlanExcerpt(message.content).schedule.length > 0;
               const expanded =
                 expandedPlan?.index === index && expandedPlan?.messageCount === messages.length;
               return (

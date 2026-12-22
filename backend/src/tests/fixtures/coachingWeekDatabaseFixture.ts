@@ -11,7 +11,11 @@ import { coachingService } from '../../features/coaching/coaching.js';
 import { prepareDocument } from '../../features/planning/documentPlanning.js';
 import { planningService } from '../../features/planning/planning.js';
 import { planningStore } from '../../features/planning/planningStore.js';
-import { coachingConsentVersion, type CoachingView } from '../../shared/coachingContract.js';
+import {
+  coachingConsentVersion,
+  coachingPlanExcerpt,
+  type CoachingView,
+} from '../../shared/coachingContract.js';
 import { journalStore } from '../../features/journal/journalStore.js';
 import type { TrainingSummary } from '../../features/planning/trainingSummary.js';
 
@@ -84,36 +88,38 @@ export async function verifyCoachingWeekDatabase(
       }
       const question = 'How much time can you spend on strength workouts?';
       const correction = 'Limit strength sessions to 30 minutes each and put the easy run first.';
-      const revisedProposal =
-        'Keep lower-body strength short and run before the Monday lift. The run is easy and the split keeps each session focused.';
-      const preview = {
-        summary: ['Easy miles build trail endurance.', 'Short strength sessions support climbing.'],
+      const revisedProposal = [
+        'Short strength sessions support trail climbing.',
+        '| Day | Workout | Notes |',
+        '| --- | --- | --- |',
+        '| Mon | Easy run + 30 min strength | Run before lifting. |',
+        '| Tue | Mobility | Keep it gentle. |',
+        '| Wed | Rest | |',
+        '| Thu | Hills | |',
+        '| Fri | Rest | |',
+        '| Sat | Easy run | |',
+        '| Sun | Rest | |',
+      ].join('\n');
+      assert.deepEqual(coachingPlanExcerpt(revisedProposal), {
+        summary: ['Short strength sessions support trail climbing.'],
         schedule: [
-          'Mon: Easy run + 30 min strength',
-          'Tue: Mobility',
-          'Wed: Rest',
-          'Thu: Hills',
-          'Fri: Rest',
-          'Sat: Easy run',
-          'Sun: Rest',
+          'Mon · Easy run + 30 min strength',
+          'Tue · Mobility',
+          'Wed · Rest',
+          'Thu · Hills',
+          'Fri · Rest',
+          'Sat · Easy run',
+          'Sun · Rest',
         ],
-      };
-      const invalidPreview = { ...preview, summary: ['X'.repeat(121), preview.summary[1]] };
+      });
+      assert.equal(coachingReply(question).isPlan, false);
+      assert.equal(coachingReply('Tell me what equipment you have').isPlan, false);
+      assert.equal(coachingReply('Mon: Run\nTue: Rest\nCan you train Monday?').isPlan, false);
+      assert.deepEqual(coachingReply(revisedProposal), { text: revisedProposal, isPlan: true });
+      assert.equal(coachingReply(`${revisedProposal}\nWant me to expand this?`).isPlan, true);
       assert.deepEqual(
-        coachingReply({ clarification: null, plan: revisedProposal, preview: invalidPreview }),
-        {
-          text: revisedProposal,
-          isPlan: true,
-          planPreview: null,
-        },
-      );
-      assert.equal(
-        coachingReply({
-          clarification: null,
-          plan: revisedProposal,
-          preview: { ...preview, schedule: [...preview.schedule].reverse() },
-        }).planPreview,
-        null,
+        coachingPlanExcerpt('| Day | AM | PM |\n| Tue | Easy run | Upper strength |').schedule,
+        ['Tue · Easy run + Upper strength'],
       );
       const weekText = [
         '### Monday — AM easy run',
@@ -183,12 +189,8 @@ export async function verifyCoachingWeekDatabase(
             assert.deepEqual(wire.input, [
               { role: 'user', content: 'Help me train for local trails.' },
             ]);
-            assert.match(wire.instructions, /Never combine questions and a plan/);
-            assert.match(wire.instructions, /two short sentences about how the plan supports/);
-            assert.match(wire.instructions, /aim close to it without exceeding it/);
-            assert.match(wire.instructions, /specifies a shorter target/);
-            assert.match(wire.instructions, /Default to the main workout only/);
-            assert.equal(wire.text.format.name, 'coaching_reply_v3');
+            assert.equal(wire.instructions, undefined);
+            assert.equal(wire.text, undefined);
             startReply();
             return openReply;
           }
@@ -198,16 +200,11 @@ export async function verifyCoachingWeekDatabase(
               { role: 'assistant', content: question },
               { role: 'user', content: correction },
             ]);
-            assert.match(wire.instructions, /Never combine questions and a plan/);
-            assert.match(wire.instructions, /two short sentences about how the plan supports/);
-            assert.match(wire.instructions, /aim close to it without exceeding it/);
-            assert.match(wire.instructions, /specifies a shorter target/);
-            assert.match(wire.instructions, /Default to the main workout only/);
-            assert.equal(wire.text.format.name, 'coaching_reply_v3');
-            return { proposal: { clarification: null, plan: revisedProposal, preview }, usage };
+            assert.equal(wire.instructions, undefined);
+            assert.equal(wire.text, undefined);
+            return { rawText: revisedProposal, usage };
           }
           if (calls.length === 3) {
-            assert(!body.includes(preview.summary[0]!));
             assert(!body.includes('planPreview'));
             assert(!body.includes('replyKind'));
             assert.deepEqual(wire.input.slice(0, 4), [
@@ -344,7 +341,7 @@ export async function verifyCoachingWeekDatabase(
           assert.equal(calls.length, 1);
         } finally {
           finishReply({
-            proposal: { clarification: question, plan: 'Monday: run. Tuesday: lift.', preview },
+            rawText: question,
             usage,
           });
         }
@@ -377,9 +374,8 @@ export async function verifyCoachingWeekDatabase(
           role: 'assistant',
           content: revisedProposal,
           replyKind: 'proposal',
-          planPreview: preview,
         });
-        assert.deepEqual((await get()).json().draft.messages.at(-1).planPreview, preview);
+        assert.equal((await get()).json().draft.messages.at(-1).content, revisedProposal);
         const start = revised.starts.at(-1)!;
         dates = Array.from({ length: 7 }, (_, i) =>
           new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10),

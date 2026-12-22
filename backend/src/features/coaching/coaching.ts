@@ -398,14 +398,13 @@ export function coachingService(
               if (command.kind === 'format')
                 await materialize(client, account, draft, result?.proposal);
               else if (command.kind === 'send') {
-                const reply = coachingReply(result?.proposal);
+                const reply = coachingReply(result?.rawText);
                 draft.messages = [
                   ...work.transcript,
                   {
                     role: 'assistant',
                     content: reply.text,
                     replyKind: reply.isPlan ? 'proposal' : 'clarification',
-                    planPreview: reply.planPreview ?? undefined,
                   },
                 ];
                 draft.latestIsPlan = reply.isPlan;

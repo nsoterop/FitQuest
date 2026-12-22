@@ -10067,20 +10067,23 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   const prompt = 'Run three days and lift twice.';
   const question = 'How much time do you have for lifting?';
   const followUp = 'Keep lifting under 30 minutes.';
-  const revised =
-    'Run Monday, Wednesday and Saturday. Lift Tuesday and Thursday. Keep the Saturday effort conversational even on hills.';
-  const preview = {
-    summary: ['Easy runs build endurance.', 'Short strength work supports steady running.'],
-    schedule: [
-      'Mon: Easy run + drills',
-      'Tue: Lift',
-      'Wed: Easy run',
-      'Thu: Lift',
-      'Fri: Rest',
-      'Sat: Long run',
-      'Sun: Rest',
-    ],
-  };
+  const summary = 'Easy runs build endurance. Short strength work supports steady running.';
+  const schedule = [
+    ['Mon', 'Easy run + drills'],
+    ['Tue', 'Lift'],
+    ['Wed', 'Easy run'],
+    ['Thu', 'Lift'],
+    ['Fri', 'Rest'],
+    ['Sat', 'Long run'],
+    ['Sun', 'Rest'],
+  ];
+  const revised = [
+    summary,
+    '| Day | Session | Notes |',
+    '| --- | --- | --- |',
+    ...schedule.map(([day, workout]) => `| ${day} | ${workout} |`),
+    'Keep the Saturday effort conversational even on hills.',
+  ].join('\n');
   const response = (value) => ({ ok: true, status: 200, json: async () => structuredClone(value) });
   globalThis.fetch = async (url, options) => {
     const path = new URL(url).pathname;
@@ -10110,7 +10113,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
         draft.messages.push(
           { role: 'user', content: command.text },
           draft.proposedPlan
-            ? { role: 'assistant', content: revised, replyKind: 'proposal', planPreview: preview }
+            ? { role: 'assistant', content: revised, replyKind: 'proposal' }
             : { role: 'assistant', content: question, replyKind: 'clarification' },
         );
       } else if (command.kind === 'week') {
@@ -10195,7 +10198,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   const thread = screen.root
     .findAllByType('Text')
     .flatMap((node) => (typeof node.props.children === 'string' ? [node.props.children] : []));
-  const expectedTurns = [prompt, question, followUp, preview.summary.join(' ')];
+  const expectedTurns = [prompt, question, followUp, summary];
   assert.deepEqual(
     thread.filter((value) => expectedTurns.includes(value)),
     expectedTurns,
@@ -10207,7 +10210,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     1,
   );
   assert.match(text(screen), /Uses two metered OpenAI requests/);
-  for (const row of preview.schedule) assert.ok(thread.includes(row));
+  for (const [day, workout] of schedule) assert.ok(thread.includes(`${day} · ${workout}`));
   assert.doesNotMatch(text(screen), /Saturday effort conversational/);
   assert.equal(input(screen, 'View full plan').props.accessibilityState.expanded, false);
   await act(async () => press(screen, 'View full plan'));

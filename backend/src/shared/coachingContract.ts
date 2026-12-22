@@ -50,6 +50,64 @@ export function compactCoachingPreview(value: unknown): CoachingPlanPreview | nu
     ? { summary: shortSummary, schedule: shortSchedule }
     : null;
 }
+// Compact display for free-form replies. The full reply remains the source for generation.
+export function coachingPlanExcerpt(text: string): CoachingPlanPreview {
+  const { summaryLength, scheduleLength, scheduleLines } = coachingPreviewLimits;
+  const day =
+    /^(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|day [1-7])\b/i;
+  const short = (line: string, limit: number) =>
+    line.length > limit
+      ? `${line
+          .slice(0, limit - 1)
+          .replace(/\s+\S*$/, '')
+          .trimEnd()}…`
+      : line;
+  const lines = text
+    .split(/\r?\n/)
+    .map((raw) =>
+      raw
+        .replace(/^[\s#>*|–•-]+/, '')
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/[*_`]/g, '')
+        .trim(),
+    )
+    .filter(Boolean);
+  const rows = new Map<string, string>();
+  const introduction: string[] = [];
+  let inSchedule = false;
+  let splitColumns = false;
+  for (const line of lines) {
+    if (/^day\s*\|/i.test(line)) {
+      inSchedule = true;
+      splitColumns = /\|\s*(?:am|morning)\s*\|\s*(?:pm|evening)\b/i.test(line);
+      continue;
+    }
+    const label = line.match(day)?.[0];
+    if (!label) {
+      if (!inSchedule && /[.!]$/.test(line)) introduction.push(line);
+      continue;
+    }
+    const rest = line.slice(label.length);
+    if (!/^\s*[:|.·–—-]/.test(rest)) continue;
+    inSchedule = true;
+    const sessions = rest
+      .replace(/^[\s:|.·–—-]+/, '')
+      .split('|')
+      .slice(0, splitColumns ? 2 : 1)
+      .map((cell) => cell.trim())
+      .filter((cell) => cell && !/^[-–—]+$/.test(cell));
+    const key = /^day /i.test(label) ? label.toLowerCase() : label.toLowerCase().slice(0, 3);
+    if (sessions.length && !rows.has(key))
+      rows.set(key, short(`${label} · ${sessions.join(' + ')}`, scheduleLength));
+  }
+  return {
+    summary: introduction
+      .slice(0, coachingPreviewLimits.summaryLines)
+      .map((line) => short(line, summaryLength)),
+    schedule: [...rows.values()].slice(0, scheduleLines),
+  };
+}
+
 export const coachingExtras = ['within', 'outside'] as const;
 export type CoachingExtras = (typeof coachingExtras)[number];
 

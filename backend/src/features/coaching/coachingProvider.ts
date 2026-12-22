@@ -1,7 +1,6 @@
 import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
 import {
-  coachingPreviewLimits,
-  compactCoachingPreview,
+  coachingPlanExcerpt,
   type CoachingCommand,
   type CoachingMessage,
 } from '../../shared/coachingContract.js';
@@ -9,11 +8,7 @@ import { OnboardingError } from '../onboarding/onboardingError.js';
 import { checkDocument, documentSchema, loggingInstruction } from '../planning/documentPlanning.js';
 import { checkedSummary, summaryCategories } from '../planning/trainingSummary.js';
 import { athleteDataPolicy } from '../../ai/athleteDataPolicy.js';
-import {
-  mainWorkoutScope,
-  sessionTimeGuidance,
-  workoutDurationGuidance,
-} from '../planning/sessionTimeGuidance.js';
+import { sessionTimeGuidance } from '../planning/sessionTimeGuidance.js';
 
 function object(properties: Record<string, unknown>) {
   return {
@@ -40,45 +35,18 @@ const schema = object({
 });
 
 type FormatSource = { dates: string[]; text: string; reports: string[]; workoutExtras?: string };
-export const coachingReplyName = 'coaching_reply_v3';
-const { summaryLines, summaryLength, scheduleLines, scheduleLength } = coachingPreviewLimits;
-const lines = (minItems: number, maxItems: number, maxLength: number) => ({
-  type: 'array',
-  minItems,
-  maxItems,
-  items: { type: 'string', minLength: 1, maxLength },
-});
-const replySchema = object({
-  clarification: { type: ['string', 'null'] },
-  plan: { type: ['string', 'null'] },
-  preview: {
-    anyOf: [
-      { type: 'null' },
-      object({
-        summary: lines(summaryLines, summaryLines, summaryLength),
-        schedule: lines(scheduleLines, scheduleLines, scheduleLength),
-      }),
-    ],
-  },
-});
+export const coachingReplyName = 'coaching_plain_reply_v1';
 
-const conversationInstructions = [
-  'If a missing fact could materially change the plan and cannot reasonably be assumed, ask only the focused questions needed now. Put them in clarification and set plan and preview to null. Never combine questions and a plan. Do not introduce a questionnaire or confirmation when the information is sufficient.',
-  'Once enough is known, set clarification to null. Put the full proposal in plan, with all details the athlete requested. Focus on the weekly schedule and workout types, and include exercise prescriptions only if requested. Do not end with questions or offers.',
-  'For the compact preview, write two short sentences about how the plan supports the athlete’s goals, one sentence per summary line. Give a compact weekly schedule using short plain-text day and workout labels, including rest days and times when stated. Use seven lines in Monday-to-Sunday order, starting each with the day name or its three-letter abbreviation. On split days use one line naming both sessions. Do not list exercises, sets, reps, notes or advice in the preview. Keep preview faithful to the full plan.',
-  mainWorkoutScope,
-  workoutDurationGuidance,
-].join('\n');
-
-export function coachingReply(value: unknown) {
-  if (!value || typeof value !== 'object') throw new OnboardingError(422, 'invalid_coaching_reply');
-  const { clarification, plan, preview } = value as Record<string, unknown>;
-  const hasClarification = typeof clarification === 'string' && !!clarification.trim();
-  const isPlan = clarification === null && typeof plan === 'string' && !/[?？]/.test(plan);
-  const text = hasClarification ? clarification : isPlan ? plan : null;
+export function coachingReply(text: unknown) {
   if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 12000)
     throw new OnboardingError(422, 'invalid_coaching_reply');
-  return { text, isPlan, planPreview: isPlan ? compactCoachingPreview(preview) : undefined };
+  const { schedule } = coachingPlanExcerpt(text);
+  // An offer to add detail can follow a finished proposal in ordinary chat.
+  const withoutOffer = text
+    .trimEnd()
+    .replace(/\n\s*(?:would you like me to|do you want me to|want me to) [^\n]*[?？]$/i, '');
+  const isPlan = !/[?？]/.test(withoutOffer) && schedule.length >= 2;
+  return { text, isPlan };
 }
 
 export function prepareCoaching(
@@ -108,20 +76,10 @@ export function prepareCoaching(
           text: { format: { type: 'json_schema', name: coachingFormatName, schema, strict: true } },
           input: JSON.stringify(format),
         }
-      : kind === 'send'
-        ? {
-            input: transcript,
-            instructions: conversationInstructions,
-            text: {
-              format: {
-                type: 'json_schema',
-                name: coachingReplyName,
-                schema: replySchema,
-                strict: true,
-              },
-            },
-          }
-        : { input: transcript, instructions: sessionTimeGuidance }),
+      : {
+          input: transcript,
+          ...(kind === 'week' ? { instructions: sessionTimeGuidance } : {}),
+        }),
   });
   const bytes = Buffer.byteLength(body);
   if (bytes > 48_000) throw new OnboardingError(422, 'context_limit');
