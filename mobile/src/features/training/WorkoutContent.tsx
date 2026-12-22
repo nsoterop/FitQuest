@@ -12,6 +12,7 @@ import {
   supersetComponentName,
 } from '../../../../backend/src/shared/strengthSuperset';
 import { ExerciseInfo } from '../../components/ExerciseInfo';
+import { groupSupersetRows, SupersetCard } from '../../components/SupersetCard';
 // Native text only. Display summaries never change the saved prescription.
 export function WorkoutContent({
   session,
@@ -27,55 +28,65 @@ export function WorkoutContent({
         </ExerciseInfo>
       </View>
     );
+  const rows = session.exercises.flatMap((row, position) => {
+    if (row.loggingMode && row.loggingMode !== 'completion') return [row];
+    const components = strengthSuperset(row.exercise, row.prescription);
+    return components.length
+      ? components.map((component, i) => ({
+          ...component,
+          exercise: supersetComponentName(component.exercise, position, i),
+          logging: { ...component.logging!, description: row.logging?.description ?? null },
+        }))
+      : [row];
+  });
+  function renderRow(row: (typeof rows)[number], i: number, label?: string, last = false) {
+    const mode = row.loggingMode ?? 'completion',
+      fallback = prescriptionHints(row.prescription, mode),
+      hint = {
+        ...fallback,
+        ...row.logging,
+        setCount: row.logging?.setCount ?? fallback.setCount,
+        reps: row.logging?.reps ?? fallback.reps,
+        load: row.logging?.load ?? fallback.load,
+      };
+    return (
+      <View
+        key={`exercise-${i}`}
+        accessibilityLabel={`Exercise ${i + 1}`}
+        style={{
+          paddingVertical: 16,
+          gap: 6,
+          borderBottomWidth: last ? 0 : 1,
+          borderColor: colors.line,
+        }}
+      >
+        <View style={ui.row}>
+          <Text accessibilityRole="header" style={[ui.section, { flex: 1 }]}>
+            {exerciseDisplayName(label ?? row.exercise)}
+          </Text>
+          <ExerciseInfo
+            name={row.exercise}
+            prescription={row.prescription}
+            description={row.logging?.description}
+          />
+        </View>
+        <ExercisePrescription prescription={row.prescription} hint={hint} />
+      </View>
+    );
+  }
   return (
     <View>
-      {session.exercises
-        .flatMap((row, position) => {
-          if (row.loggingMode && row.loggingMode !== 'completion') return [row];
-          const components = strengthSuperset(row.exercise, row.prescription);
-          return components.length
-            ? components.map((component, i) => ({
-                ...component,
-                exercise: supersetComponentName(component.exercise, position, i),
-                logging: { ...component.logging!, description: row.logging?.description ?? null },
-              }))
-            : [row];
-        })
-        .map((row, i) => {
-          const mode = row.loggingMode ?? 'completion',
-            fallback = prescriptionHints(row.prescription, mode),
-            hint = {
-              ...fallback,
-              ...row.logging,
-              setCount: row.logging?.setCount ?? fallback.setCount,
-              reps: row.logging?.reps ?? fallback.reps,
-              load: row.logging?.load ?? fallback.load,
-            };
-          return (
-            <View
-              key={i}
-              accessibilityLabel={`Exercise ${i + 1}`}
-              style={{
-                paddingVertical: 16,
-                gap: 6,
-                borderBottomWidth: 1,
-                borderColor: colors.line,
-              }}
-            >
-              <View style={ui.row}>
-                <Text accessibilityRole="header" style={[ui.section, { flex: 1 }]}>
-                  {exerciseDisplayName(row.exercise)}
-                </Text>
-                <ExerciseInfo
-                  name={row.exercise}
-                  prescription={row.prescription}
-                  description={row.logging?.description}
-                />
-              </View>
-              <ExercisePrescription prescription={row.prescription} hint={hint} />
-            </View>
-          );
-        })}
+      {groupSupersetRows(rows, (row) => row.exercise).map((block, i) =>
+        block.title ? (
+          <SupersetCard key={`superset-${i}`} title={block.title}>
+            {block.rows.map(({ row, label }, j) =>
+              renderRow(row, j, label, j === block.rows.length - 1),
+            )}
+          </SupersetCard>
+        ) : (
+          renderRow(block.rows[0]!.row, i)
+        ),
+      )}
     </View>
   );
 }

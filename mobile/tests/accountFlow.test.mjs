@@ -5689,8 +5689,8 @@ test('new exercise rows stay private until acceptance, render exact ordered plai
     .filter((x) => typeof x === 'string');
   for (const row of document.days[0].sessions[0].exercises) {
     if (row.exercise.startsWith('Superset')) {
-      assert(texts.includes('Superset 3 · 1 · row'));
-      assert(texts.includes('Superset 3 · 2 · press'));
+      assert(texts.includes('1 · row'));
+      assert(texts.includes('2 · press'));
       assert((await exerciseInfoText(screen, 'Superset 3 · 1 · row')).includes(row.prescription));
     } else {
       assert(texts.includes(row.exercise));
@@ -6563,6 +6563,104 @@ test('workout and journal cards summarize explicit objective doses and preserve 
   assert.equal(server.commands.length, 0);
 });
 
+test('explicit adjacent supersets each share a card in workout and journal while keeping independent set tables', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { WorkoutContent } = await import('../src/features/training/WorkoutContent.tsx');
+  const j = journalFixture();
+  const names = [
+    'A1. Dumbbell squat',
+    'A2) Dumbbell press',
+    'B1: Cable row',
+    'B2 · Cable curl',
+    'C1. Step-up',
+  ];
+  const prescriptions = [
+    '3 × 8 at 40 lb',
+    '2 × 10 at 20 lb',
+    '2 × 12 at 30 lb',
+    '2 × 12 at 10 lb',
+    '2 × 8',
+  ];
+  const rows = names.map((name, position) => ({
+    id: randomUUID(),
+    position,
+    name,
+    prescription: prescriptions[position],
+    mode: 'weighted_reps',
+  }));
+  j.snapshot.exercises = rows;
+  j.document.results = rows.map(({ id, name, mode }) => ({
+    ...structuredClone(j.document.results[0]),
+    id,
+    name,
+    mode,
+  }));
+  const server = journalServer(j);
+  let workout;
+  await act(async () => {
+    workout = TestRenderer.create(
+      React.createElement(WorkoutContent, {
+        session: {
+          exercises: rows.map(({ name, prescription, mode }) => ({
+            exercise: name,
+            prescription,
+            loggingMode: mode,
+          })),
+        },
+      }),
+    );
+  });
+  const journal = await mountJournal(j);
+  t.after(async () =>
+    act(async () => {
+      workout.unmount();
+      journal.unmount();
+    }),
+  );
+  for (const screen of [workout, journal]) {
+    const cards = screen.root.findAllByProps({ testID: 'Superset card' });
+    assert.equal(cards.length, 2);
+    const cardText = (card) =>
+      card
+        .findAllByType('Text')
+        .map((node) => node.props.children)
+        .flat()
+        .join(' ');
+    assert.match(cardText(cards[0]), /Superset A.*A1 · Dumbbell squat.*A2 · Dumbbell press/);
+    assert.match(cardText(cards[1]), /Superset B.*B1 · Cable row.*B2 · Cable curl/);
+    assert.match(renderedTrainingText(screen), /C1. Step-up/);
+  }
+  const [card] = journal.root.findAllByProps({ testID: 'Superset card' });
+  assert.ok(input({ root: card }, `${names[0]} · set 3 · Reps`));
+  assert.ok(input({ root: card }, `${names[1]} · set 2 · Weight (lb)`));
+  assert.equal(server.commands.length, 0);
+  await journalEdit(journal, `${names[0]} · set 1 · Reps`, '7');
+  await journalEdit(journal, `${names[1]} · set 1 · Weight (lb)`, '25');
+  await act(async () => {
+    press(journal, 'Finish session');
+    await flush();
+    await flush();
+  });
+  const [squat, pressResult] = server.current.document.results;
+  assert.equal(squat.id, rows[0].id);
+  assert.equal(pressResult.id, rows[1].id);
+  assert.deepEqual(
+    squat.groups.map(({ reps, weight }) => [reps, weight]),
+    [
+      [7, 40],
+      [8, 40],
+      [8, 40],
+    ],
+  );
+  assert.deepEqual(
+    pressResult.groups.map(({ reps, weight }) => [reps, weight]),
+    [
+      [10, 25],
+      [10, 20],
+    ],
+  );
+});
+
 test('saved superset logs independent sets through autosave, reopen and Finish while retaining original completion', async (t) => {
   globalThis.__fitquestSecure.clear();
   const j = journalFixture();
@@ -6592,6 +6690,9 @@ test('saved superset logs independent sets through autosave, reopen and Finish w
   await act(async () => press(screen, `${original.name}: Completion only`));
   const row = 'Superset 1 · 1 · row',
     pressName = 'Superset 1 · 2 · press';
+  const [card] = screen.root.findAllByProps({ testID: 'Superset card' });
+  assert.ok(input({ root: card }, `${row} · set 1 · Reps`));
+  assert.ok(input({ root: card }, `${pressName} · set 1 · Weight (lb)`));
   assert.equal(input(screen, `${row} · set 2 · Weight (lb)`).props.value, '15');
   assert.equal(input(screen, `${pressName} · set 2 · Weight (lb)`).props.value, '10');
   await journalEdit(screen, `${row} · set 1 · Reps`, '9');

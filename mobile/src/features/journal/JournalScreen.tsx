@@ -12,6 +12,7 @@ import { weightNumber, weightLabel, type WeightUnit } from '../account/weightUni
 import { ExercisePrescription, exerciseDisplayName } from '../../components/ExercisePrescription';
 import { Icon } from '../../components/Icon';
 import { ExerciseInfo } from '../../components/ExerciseInfo';
+import { groupSupersetRows, SupersetCard } from '../../components/SupersetCard';
 import { WorkoutMarkdown } from '../training/WorkoutMarkdown';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, Text, View, useWindowDimensions } from 'react-native';
@@ -643,6 +644,203 @@ function JournalEditor({
     setError('Your retained edits will sync after you finish reviewing them.');
     void persist(next).catch(() => setError('Could not save this device draft. Retry saving.'));
   }
+  const snapshotRows = new Map(journal?.snapshot.exercises.map((row) => [row.id, row]));
+  const exerciseResults = doc?.results.filter((row) => !isRunRow(row)) ?? [];
+  const supersetMembers = new Map<string, JournalResult[]>();
+  const supersetParent = new Map<string, string>();
+  for (const parent of exerciseResults) {
+    const source = snapshotRows.get(parent.id);
+    if (source?.mode !== 'completion' || !isStrengthSuperset(source.name, source.prescription))
+      continue;
+    const members = exerciseResults.filter(
+      (row) => !snapshotRows.has(row.id) && isSupersetResult(parent.id, row.id),
+    );
+    supersetMembers.set(parent.id, members);
+    for (const member of members) supersetParent.set(member.id, parent.id);
+  }
+  const exerciseBlocks = groupSupersetRows(
+    exerciseResults.filter((row) => !supersetParent.has(row.id)),
+    (row) => snapshotRows.get(row.id)?.name ?? '',
+  );
+  function renderExercise(
+    r: JournalResult,
+    doc: JournalDocument,
+    draft: JournalDraft,
+    label?: string,
+    lastInCard = false,
+  ) {
+    const original = snapshotRows.get(r.id);
+    const superset =
+      original?.mode === 'completion' && isStrengthSuperset(original.name, original.prescription);
+    const components = superset ? strengthSuperset(original.name, original.prescription) : [];
+    const remaining = components.filter(
+      (_, i) => !doc.results.some((row) => row.id === supersetResultId(r.id, i)),
+    ).length;
+    const members = supersetMembers.get(r.id) ?? [];
+    const sourceExercise = original ?? snapshotRows.get(supersetParent.get(r.id) ?? '');
+    return (
+      <View
+        key={r.id}
+        style={{
+          gap: 10,
+          paddingVertical: 16,
+          borderBottomWidth: lastInCard ? 0 : 1,
+          borderColor: colors.line,
+        }}
+      >
+        <View style={ui.row}>
+          <Text accessibilityRole="header" style={[ui.section, { flex: 1 }]}>
+            {exerciseDisplayName(label ?? r.name)}
+          </Text>
+          <ExerciseInfo
+            name={r.name}
+            prescription={
+              sourceExercise?.prescription ?? 'No prescription was saved for this added activity.'
+            }
+            description={sourceExercise?.logging?.description}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Options for ${r.name}`}
+            accessibilityState={{ expanded: menu === r.id, disabled: blocked }}
+            disabled={blocked}
+            onPress={() => setMenu(menu === r.id ? null : r.id)}
+            style={{
+              minHeight: 44,
+              minWidth: 44,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Icon name="ellipsis" />
+          </Pressable>
+        </View>
+        <ExercisePrescription
+          prescription={original?.prescription}
+          hint={loggingFor(draft.journal!, r.id)}
+        />
+        {superset &&
+          r.mode === 'completion' &&
+          addingStrength !== r.id &&
+          !r.removed &&
+          doc.outcome === 'in_progress' &&
+          (!components.length || remaining > 0) && (
+            <Action
+              label="Log individual exercises"
+              secondary
+              compact
+              disabled={blocked || doc.results.length + Math.max(remaining, 1) > 96}
+              onPress={() => logSuperset(original)}
+            />
+          )}
+        {addingStrength === r.id && !r.removed && doc.outcome === 'in_progress' && (
+          <>
+            <JournalField
+              label="Exercise name"
+              value={newName}
+              maxLength={160}
+              onChange={setNewName}
+              disabled={blocked}
+            />
+            <Action
+              label="Add strength exercise"
+              secondary
+              disabled={
+                blocked ||
+                !newName.trim() ||
+                doc.results.length >= 96 ||
+                members.length >= 8 ||
+                members.some((row) => row.name.toLowerCase() === newName.trim().toLowerCase())
+              }
+              onPress={() => {
+                const latest = current.current?.document;
+                const name = newName.trim();
+                if (!latest || !name || latest.results.length >= 96) return;
+                let index = latest.results.findIndex((row) => row.id === r.id) + 1;
+                const isMember = (id: string) => isSupersetResult(r.id, id);
+                while (index < latest.results.length && isMember(latest.results[index]!.id))
+                  index++;
+                const members = latest.results.filter((row) => isMember(row.id));
+                if (
+                  members.some((row) => row.name.toLowerCase() === name.toLowerCase()) ||
+                  members.length >= 8
+                )
+                  return;
+                const results = [...latest.results];
+                results.splice(index, 0, {
+                  id: supersetResultId(r.id, members.length),
+                  name,
+                  mode: 'weighted_reps',
+                  groups: [emptySet(operationId, unit)],
+                  completed: null,
+                  removed: false,
+                  notes: '',
+                });
+                documentChange({ results });
+                setNewName('');
+              }}
+            />
+            <Action
+              label="Done adding exercises"
+              secondary
+              compact
+              onPress={() => setAddingStrength(undefined)}
+            />
+          </>
+        )}
+        {menu === r.id && (
+          <>
+            <Text style={ui.label}>Change input type · entered values are retained</Text>
+            {loggingModes.map((mode) => (
+              <Action
+                key={mode}
+                label={modeLabel[mode]}
+                accessibilityLabel={`${r.name}: ${modeLabel[mode]}`}
+                secondary
+                disabled={blocked}
+                onPress={() => {
+                  rowChange(r.id, (row) => (row.mode = mode));
+                  setMenu(null);
+                }}
+              />
+            ))}
+            <Action
+              label={r.removed ? 'Restore exercise' : 'Remove exercise'}
+              accessibilityLabel={
+                r.removed ? `Restore ${r.name}` : `Remove ${r.name} from this log`
+              }
+              secondary
+              disabled={blocked}
+              onPress={() => rowChange(r.id, (row) => (row.removed = !row.removed))}
+            />
+          </>
+        )}
+        {r.removed ? (
+          <>
+            <Text style={ui.copy}>Removed from this log. Values retained.</Text>
+            <Action
+              label="Restore exercise"
+              accessibilityLabel={`Undo removal of ${r.name}`}
+              secondary
+              disabled={blocked}
+              onPress={() => rowChange(r.id, (row) => (row.removed = false))}
+            />
+          </>
+        ) : (
+          <JournalExercise
+            result={r}
+            showCompletion={!members.some((row) => !row.removed)}
+            hint={loggingFor(draft.journal!, r.id)}
+            fields={draft.fields}
+            showRecommendations={doc.outcome === 'in_progress' || !!draft.finishRequested}
+            disabled={blocked}
+            onField={fieldChange}
+            onChange={(fn) => rowChange(r.id, fn)}
+          />
+        )}
+      </View>
+    );
+  }
   return (
     <Page onBack={onBack} backLabel="Back" scrollKey="journal-editor">
       <View style={ui.row}>
@@ -829,193 +1027,32 @@ function JournalEditor({
                 )}
               </View>
             ))}
-          {doc.results.map((r) => {
-            if (isRunRow(r)) return null;
-            const original = draft.journal?.snapshot.exercises.find((e) => e.id === r.id);
-            const superset =
-              original?.mode === 'completion' &&
-              isStrengthSuperset(original.name, original.prescription);
-            const components = superset
-              ? strengthSuperset(original.name, original.prescription)
-              : [];
-            const remaining = components.filter(
-              (_, i) => !doc.results.some((row) => row.id === supersetResultId(r.id, i)),
-            ).length;
-            const members = superset
-              ? doc.results.filter((row) => isSupersetResult(r.id, row.id))
-              : [];
-            const sourceExercise =
-              original ??
-              draft.journal?.snapshot.exercises.find(
-                (e) =>
-                  e.mode === 'completion' &&
-                  isStrengthSuperset(e.name, e.prescription) &&
-                  isSupersetResult(e.id, r.id),
-              );
-            return (
-              <View
-                key={r.id}
-                style={{
-                  gap: 10,
-                  paddingVertical: 16,
-                  borderBottomWidth: 1,
-                  borderColor: colors.line,
-                }}
-              >
-                <View style={ui.row}>
-                  <Text accessibilityRole="header" style={[ui.section, { flex: 1 }]}>
-                    {exerciseDisplayName(r.name)}
-                  </Text>
-                  <ExerciseInfo
-                    name={r.name}
-                    prescription={
-                      sourceExercise?.prescription ??
-                      'No prescription was saved for this added activity.'
-                    }
-                    description={sourceExercise?.logging?.description}
-                  />
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Options for ${r.name}`}
-                    accessibilityState={{ expanded: menu === r.id, disabled: blocked }}
-                    disabled={blocked}
-                    onPress={() => setMenu(menu === r.id ? null : r.id)}
-                    style={{
-                      minHeight: 44,
-                      minWidth: 44,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Icon name="ellipsis" />
-                  </Pressable>
-                </View>
-                <ExercisePrescription
-                  prescription={original?.prescription}
-                  hint={loggingFor(draft.journal!, r.id)}
-                />
-                {superset &&
-                  r.mode === 'completion' &&
-                  addingStrength !== r.id &&
-                  !r.removed &&
-                  doc.outcome === 'in_progress' &&
-                  (!components.length || remaining > 0) && (
-                    <Action
-                      label="Log individual exercises"
-                      secondary
-                      compact
-                      disabled={blocked || doc.results.length + Math.max(remaining, 1) > 96}
-                      onPress={() => logSuperset(original)}
-                    />
+          {exerciseBlocks.map((block) => {
+            const first = block.rows[0]!.row;
+            if (block.title) {
+              return (
+                <SupersetCard key={first.id} title={block.title}>
+                  {block.rows.map(({ row, label }, i) =>
+                    renderExercise(row, doc, draft, label, i === block.rows.length - 1),
                   )}
-                {addingStrength === r.id && !r.removed && doc.outcome === 'in_progress' && (
-                  <>
-                    <JournalField
-                      label="Exercise name"
-                      value={newName}
-                      maxLength={160}
-                      onChange={setNewName}
-                      disabled={blocked}
-                    />
-                    <Action
-                      label="Add strength exercise"
-                      secondary
-                      disabled={
-                        blocked ||
-                        !newName.trim() ||
-                        doc.results.length >= 96 ||
-                        members.length >= 8 ||
-                        members.some(
-                          (row) => row.name.toLowerCase() === newName.trim().toLowerCase(),
-                        )
-                      }
-                      onPress={() => {
-                        const latest = current.current?.document;
-                        const name = newName.trim();
-                        if (!latest || !name || latest.results.length >= 96) return;
-                        let index = latest.results.findIndex((row) => row.id === r.id) + 1;
-                        const isMember = (id: string) => isSupersetResult(r.id, id);
-                        while (index < latest.results.length && isMember(latest.results[index]!.id))
-                          index++;
-                        const members = latest.results.filter((row) => isMember(row.id));
-                        if (
-                          members.some((row) => row.name.toLowerCase() === name.toLowerCase()) ||
-                          members.length >= 8
-                        )
-                          return;
-                        const results = [...latest.results];
-                        results.splice(index, 0, {
-                          id: supersetResultId(r.id, members.length),
-                          name,
-                          mode: 'weighted_reps',
-                          groups: [emptySet(operationId, unit)],
-                          completed: null,
-                          removed: false,
-                          notes: '',
-                        });
-                        documentChange({ results });
-                        setNewName('');
-                      }}
-                    />
-                    <Action
-                      label="Done adding exercises"
-                      secondary
-                      compact
-                      onPress={() => setAddingStrength(undefined)}
-                    />
-                  </>
+                </SupersetCard>
+              );
+            }
+            const members = supersetMembers.get(first.id);
+            if (!members) return renderExercise(first, doc, draft);
+            return (
+              <SupersetCard key={first.id} title={first.name} heading={false}>
+                {renderExercise(first, doc, draft, undefined, !members.length)}
+                {members.map((row, i) =>
+                  renderExercise(
+                    row,
+                    doc,
+                    draft,
+                    row.name.replace(/^Superset \d+ · /i, ''),
+                    i === members.length - 1,
+                  ),
                 )}
-                {menu === r.id && (
-                  <>
-                    <Text style={ui.label}>Change input type · entered values are retained</Text>
-                    {loggingModes.map((mode) => (
-                      <Action
-                        key={mode}
-                        label={modeLabel[mode]}
-                        accessibilityLabel={`${r.name}: ${modeLabel[mode]}`}
-                        secondary
-                        disabled={blocked}
-                        onPress={() => {
-                          rowChange(r.id, (row) => (row.mode = mode));
-                          setMenu(null);
-                        }}
-                      />
-                    ))}
-                    <Action
-                      label={r.removed ? 'Restore exercise' : 'Remove exercise'}
-                      accessibilityLabel={
-                        r.removed ? `Restore ${r.name}` : `Remove ${r.name} from this log`
-                      }
-                      secondary
-                      disabled={blocked}
-                      onPress={() => rowChange(r.id, (row) => (row.removed = !row.removed))}
-                    />
-                  </>
-                )}
-                {r.removed ? (
-                  <>
-                    <Text style={ui.copy}>Removed from this log. Values retained.</Text>
-                    <Action
-                      label="Restore exercise"
-                      accessibilityLabel={`Undo removal of ${r.name}`}
-                      secondary
-                      disabled={blocked}
-                      onPress={() => rowChange(r.id, (row) => (row.removed = false))}
-                    />
-                  </>
-                ) : (
-                  <JournalExercise
-                    result={r}
-                    showCompletion={!members.some((row) => !row.removed)}
-                    hint={loggingFor(draft.journal!, r.id)}
-                    fields={draft.fields}
-                    showRecommendations={doc.outcome === 'in_progress' || !!draft.finishRequested}
-                    disabled={blocked}
-                    onField={fieldChange}
-                    onChange={(fn) => rowChange(r.id, fn)}
-                  />
-                )}
-              </View>
+              </SupersetCard>
             );
           })}
           {!draft.source && (
