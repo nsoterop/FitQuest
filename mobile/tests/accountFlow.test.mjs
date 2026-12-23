@@ -10112,6 +10112,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     if (path === '/coaching/consent') {
       writes.push('consent');
       assert.equal(JSON.parse(options.body).granted, true);
+      assert.equal(JSON.parse(options.body).version, 'openai-coaching-v2');
       draft = draftForCoaching();
       return view();
     }
@@ -10183,10 +10184,11 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   });
   assert.doesNotMatch(text(screen), /Before we begin|Try conversational planning/);
   assert.ok(input(screen, 'Message to coach'));
-  assert.match(text(screen), /send your coaching messages and replies to OpenAI/);
+  assert.match(text(screen), /saved height, age, weight, and gender to OpenAI/);
   assert.equal(input(screen, 'Allow sharing & send').props.disabled, true);
   await act(async () => input(screen, 'Message to coach').props.onChangeText(prompt));
   await act(async () => {
+    assert.match(text(screen), /saved height, age, weight, and gender/);
     press(screen, 'Allow sharing & send');
     press(screen, 'Allow sharing & send');
     await flush();

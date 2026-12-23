@@ -1,7 +1,8 @@
 export const compactCoachingHeader = 'x-fitquest-coaching-preview';
-export const coachingConsentVersion = 'openai-coaching-v1';
+export const legacyCoachingConsentVersion = 'openai-coaching-v1';
+export const coachingConsentVersion = 'openai-coaching-v2';
 export const coachingDisclosure =
-  'Allow FitQuest to send your coaching messages and replies to OpenAI to discuss a plan and create a week? Avoid names, contact details and other identifying information. Saved workout and weight history require separate permission. Your reviewed plan and constraints can guide future weeks when you permit planning. You can stop future sharing here. Requests already sent may finish. OpenAI may retain API content for abuse monitoring. Each reply and week request uses the existing AI allowance.';
+  'Allow FitQuest to send your coaching messages, replies, and saved height, age, weight, and gender to OpenAI to discuss a plan and create a week? Avoid names, contact details and other identifying information. Saved workout and weight history require separate permission. Your reviewed plan and constraints can guide future weeks when you permit planning. You can stop future sharing here. Requests already sent may finish. OpenAI may retain API content for abuse monitoring. Each reply and week request uses the existing AI allowance.';
 
 export type CoachingPlanPreview = { summary: string[]; schedule: string[] };
 export const coachingPreviewLimits = {
@@ -177,6 +178,7 @@ export type CoachingReceipt = {
 export type CoachingView = {
   revision: number;
   sharing: boolean;
+  profileSharing?: boolean;
   messages: CoachingMessage[];
   proposedPlan: string | null;
   hasProposal?: boolean;

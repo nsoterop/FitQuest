@@ -163,6 +163,27 @@ export function coachingReply(value: unknown, remainingQuestions: number) {
   throw new OnboardingError(422, 'invalid_coaching_reply');
 }
 
+export const coachingProfilePromptVersion = 'coaching_profile_prompt_v1';
+
+export function coachingGoalPrompt(
+  profile: {
+    heightInches: number;
+    age: number;
+    weightLb: number;
+    gender?: string;
+  },
+  goal: string,
+) {
+  const height = `${Math.floor(profile.heightInches / 12)}'${profile.heightInches % 12}`;
+  const gender =
+    profile.gender === 'Male' || profile.gender === 'Female'
+      ? `, ${profile.gender.toLowerCase()}`
+      : '';
+  return `I am ${height}, ${profile.age} years old and ${profile.weightLb}lbs${gender}. I want you to generate a workout plan for me with the following information: ${goal}
+
+Respond only with the weekly plan template proposal that we alter week by week as I progress. Do not respond with kind of additional plan structure or targets or anything. Also give a very short summary of why the plan fits. Also ask any questions you need to help build the plan. Combine questions if you can to reduce the number of things you ask.`;
+}
+
 export function prepareCoaching(
   provider: OnboardingProvider,
   input: CoachingMessage[],
@@ -170,8 +191,15 @@ export function prepareCoaching(
   kind: CoachingCommand['kind'],
   format?: FormatSource,
   remainingQuestions = coachingQuestionLimit,
+  firstCoachingPrompt?: string,
 ) {
-  const transcript = input.map(({ role, content }) => ({ role, content }));
+  const transcript = input.map(({ role, content }, index) => ({
+    role,
+    content:
+      index === 0 && role === 'user' && kind === 'send'
+        ? (firstCoachingPrompt ?? content)
+        : content,
+  }));
   const body = JSON.stringify({
     model: provider.model,
     store: false,
@@ -195,7 +223,9 @@ export function prepareCoaching(
         ? {
             input: transcript,
             instructions: [
-              'Coach naturally using the conversation. Ask a brief grouped set of questions only about missing information that would materially change the weekly template. Reuse answers the athlete already gave. Do not ask about preferences that can wait until a later refinement. Return only the questions in a clarification, with no provisional template.',
+              firstCoachingPrompt
+                ? 'Follow the athlete’s coaching request. Ask only for missing information that would materially change the template. Group the questions and show them alone before offering a template.'
+                : 'Coach naturally using the conversation. Ask a brief grouped set of questions only about missing information that would materially change the weekly template. Reuse answers the athlete already gave. Do not ask about preferences that can wait until a later refinement. Return only the questions in a clarification, with no provisional template.',
               remainingQuestions
                 ? `At most ${remainingQuestions} clarification ${remainingQuestions === 1 ? 'round remains' : 'rounds remain'}. If the information is sufficient, propose the plan now.`
                 : 'The clarification limit is reached. Give a suitable weekly template with reasonable assumptions, or explain briefly if it cannot be provided. Do not ask more questions.',

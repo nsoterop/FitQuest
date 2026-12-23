@@ -121,6 +121,10 @@ const templateStyles = StyleSheet.create({
   divider: { borderTopWidth: 1, borderTopColor: colors.line },
 });
 
+function needsCoachingSharing(draft: CoachingView | null) {
+  return !draft?.sharing || (draft.profileSharing === false && draft.messages.length === 0);
+}
+
 function CoachingTemplate({
   preview,
 }: {
@@ -419,7 +423,7 @@ export function CoachingScreen(props: Props) {
     Keyboard.dismiss();
     void run(async (signal) => {
       let current = draft;
-      if (!current?.sharing) {
+      if (needsCoachingSharing(current)) {
         const revision = (current?.revision ?? 0) + 1;
         setPhase('Saving your sharing choice…');
         current = await changeSharing(true, signal);
@@ -434,7 +438,8 @@ export function CoachingScreen(props: Props) {
           return;
         }
       }
-      if (signal.aborted || localRef.current.text !== text || localRef.current.pending) return;
+      if (!current || signal.aborted || localRef.current.text !== text || localRef.current.pending)
+        return;
       await submit(
         { kind: 'send', text, operationId: operationId(), revision: current.revision },
         signal,
@@ -488,6 +493,7 @@ export function CoachingScreen(props: Props) {
     local.pending &&
     !draft?.receipts.some((receipt) => receipt.id === local.pending);
   const availableStart = draft?.week?.dates[0] ?? start;
+  const needsSharing = needsCoachingSharing(draft);
   const open = (callback: () => void) => {
     interrupt();
     callback();
@@ -804,10 +810,10 @@ export function CoachingScreen(props: Props) {
                 onLayout={() => reveal()}
                 style={{ gap: 8 }}
               >
-                {ready && !draft?.sharing && paragraph(coachingDisclosure)}
+                {ready && needsSharing && paragraph(coachingDisclosure)}
                 <View
                   style={
-                    draft?.sharing
+                    !needsSharing
                       ? { flexDirection: 'row', alignItems: 'flex-end', gap: 8 }
                       : { gap: 8 }
                   }
@@ -817,7 +823,7 @@ export function CoachingScreen(props: Props) {
                     accessibilityHint="Describe what you want to train or refine the proposed plan."
                     style={[
                       ui.input,
-                      draft?.sharing && { flex: 1 },
+                      !needsSharing && { flex: 1 },
                       { minHeight: 48, maxHeight: 112, textAlignVertical: 'top' },
                     ]}
                     onFocus={() => reveal(true)}
@@ -836,7 +842,7 @@ export function CoachingScreen(props: Props) {
                   />
                   <Action
                     compact
-                    label={ready && !draft?.sharing ? 'Allow sharing & send' : 'Send'}
+                    label={ready && needsSharing ? 'Allow sharing & send' : 'Send'}
                     busy={busy}
                     disabled={!ready || pending || !local.text.trim()}
                     onPress={sendMessage}

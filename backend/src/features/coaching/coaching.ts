@@ -17,6 +17,8 @@ import { OnboardingError } from '../onboarding/onboardingError.js';
 import { catalog } from '../planning/activityCatalog.js';
 import { checkTimeZone, planDates } from '../planning/trainingSummary.js';
 import {
+  coachingGoalPrompt,
+  coachingProfilePromptVersion,
   coachingReply,
   coachingReplyName,
   coachingQuestionLimit,
@@ -25,7 +27,10 @@ import {
 } from './coachingProvider.js';
 
 type Operation = CoachingReceipt & { attempt: string; hash: string; until: number };
-type Draft = Pick<CoachingView, 'revision' | 'sharing' | 'messages' | 'week' | 'savedPlanId'> & {
+type Draft = Pick<
+  CoachingView,
+  'revision' | 'sharing' | 'profileSharing' | 'messages' | 'week' | 'savedPlanId'
+> & {
   id: string;
   latestIsPlan?: boolean;
   structuredReply?: boolean;
@@ -175,6 +180,7 @@ export function coachingService(
     return {
       revision,
       sharing,
+      profileSharing: draft.profileSharing === true,
       messages,
       week,
       savedPlanId,
@@ -249,7 +255,7 @@ export function coachingService(
         { readOnly: true },
       ),
 
-    consent: (account: Account, sharing: boolean, timeZone: string) =>
+    consent: (account: Account, sharing: boolean, timeZone: string, includeProfile = false) =>
       tx(account, async (client) => {
         let draft = await current(client, account);
         if (sharing && !draft?.savedPlanId) await fresh(client, account);
@@ -267,8 +273,10 @@ export function coachingService(
             operations: [],
           };
         }
-        if (draft.sharing !== sharing) {
+        const profileSharing = sharing && includeProfile;
+        if (draft.sharing !== sharing || (draft.profileSharing === true) !== profileSharing) {
           draft.sharing = sharing;
+          draft.profileSharing = profileSharing;
           draft.revision++;
           draft.consentRevision++;
           await save(client, account, draft);
@@ -345,6 +353,27 @@ export function coachingService(
                 message.replyKind === 'clarification' && !isCoachingProposal(message.content),
             ).length,
         );
+        let firstCoachingPrompt: string | undefined;
+        if (
+          command.kind === 'send' &&
+          draft.profileSharing === true &&
+          transcript[0]?.role === 'user'
+        ) {
+          const { rows } = await client.query<{
+            heightInches: number;
+            age: number;
+            weightLb: number;
+            gender: string;
+          }>(
+            `SELECT height_inches AS "heightInches", fitquest.profile_age(age,birthday) AS age,
+                    weight_lb::float8 AS "weightLb", gender
+             FROM fitquest.profiles WHERE user_id=$1`,
+            [account.userId],
+          );
+          const profile = rows[0];
+          if (!profile) throw new OnboardingError(403, 'adults_only');
+          firstCoachingPrompt = coachingGoalPrompt(profile, transcript[0].content);
+        }
         const request = prepareCoaching(
           provider,
           transcript,
@@ -352,21 +381,25 @@ export function coachingService(
           command.kind,
           format,
           remainingQuestions,
+          firstCoachingPrompt,
         );
         const attempt = randomUUID();
+        const schemaVersion =
+          command.kind === 'format'
+            ? 'coaching_week_v1'
+            : command.kind === 'send'
+              ? coachingReplyName
+              : 'coaching_plain_v1';
         await client.query(
           `INSERT INTO fitquest.onboarding_attempts
           (user_id,id,purpose,state,model,prompt_version,schema_version)
-          VALUES($1,$2,'app','not_dispatched',$3,$4,$4)`,
+          VALUES($1,$2,'app','not_dispatched',$3,$4,$5)`,
           [
             account.userId,
             attempt,
             provider.model,
-            command.kind === 'format'
-              ? 'coaching_week_v1'
-              : command.kind === 'send'
-                ? coachingReplyName
-                : 'coaching_plain_v1',
+            firstCoachingPrompt ? coachingProfilePromptVersion : schemaVersion,
+            schemaVersion,
           ],
         );
         const error = await reserveAI(client, attempt, request.maximum, provider.capMicro);

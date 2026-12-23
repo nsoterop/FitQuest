@@ -22,6 +22,7 @@ import { OnboardingError, type Command } from './features/onboarding/onboardingD
 import { compactCoachingResult, type CoachingService } from './features/coaching/coaching.js';
 import {
   coachingConsentVersion,
+  legacyCoachingConsentVersion,
   coachingExtras,
   compactCoachingHeader,
   type CoachingCommand,
@@ -347,7 +348,7 @@ export function buildApp(
             additionalProperties: false,
             required: ['version', 'granted', 'timeZone'],
             properties: {
-              version: { const: coachingConsentVersion },
+              version: { enum: [legacyCoachingConsentVersion, coachingConsentVersion] },
               granted: { type: 'boolean' },
               timeZone: { type: 'string', minLength: 1, maxLength: 80 },
             },
@@ -356,7 +357,12 @@ export function buildApp(
       },
       async (r) =>
         compactCoachingResult(
-          await coaching.consent(accounts.get(r)!, r.body.granted, r.body.timeZone),
+          await coaching.consent(
+            accounts.get(r)!,
+            r.body.granted,
+            r.body.timeZone,
+            r.body.version === coachingConsentVersion,
+          ),
           r.headers[compactCoachingHeader] === '1',
         ),
     );

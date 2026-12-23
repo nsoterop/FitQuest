@@ -88,6 +88,10 @@ export async function verifyCoachingWeekDatabase(
         await owner.query('ROLLBACK');
         throw error;
       }
+      const goal = 'Help me train for local trails.\nI want stronger legs.  ';
+      const templatedGoal = `I am 5'10, 36 years old and 165lbs, male. I want you to generate a workout plan for me with the following information: ${goal}
+
+Respond only with the weekly plan template proposal that we alter week by week as I progress. Do not respond with kind of additional plan structure or targets or anything. Also give a very short summary of why the plan fits. Also ask any questions you need to help build the plan. Combine questions if you can to reduce the number of things you ask.`;
       const question = 'How much time can you spend on strength workouts?';
       const correction = 'Limit strength sessions to 30 minutes each and put the easy run first.';
       const legacyProposal = [
@@ -254,9 +258,7 @@ export async function verifyCoachingWeekDatabase(
           assert.equal(wire.model, 'synthetic-coach');
           assert.equal(wire.tools, undefined);
           if (calls.length === 1) {
-            assert.deepEqual(wire.input, [
-              { role: 'user', content: 'Help me train for local trails.' },
-            ]);
+            assert.deepEqual(wire.input, [{ role: 'user', content: templatedGoal }]);
             assert.match(wire.instructions, /2 clarification rounds remain/);
             assert.equal(wire.text.format.name, 'coaching_template_v3');
             assert.deepEqual(
@@ -268,13 +270,13 @@ export async function verifyCoachingWeekDatabase(
             assert.equal(questions.maxItems, 4);
             assert.match(question, new RegExp(questions.items.pattern));
             assert.doesNotMatch('Which days are', new RegExp(questions.items.pattern));
-            assert.match(wire.instructions, /no provisional template/);
+            assert.match(wire.instructions, /show them alone before offering a template/);
             startReply();
             return openReply;
           }
           if (calls.length === 2) {
             assert.deepEqual(wire.input, [
-              { role: 'user', content: 'Help me train for local trails.' },
+              { role: 'user', content: templatedGoal },
               { role: 'assistant', content: question },
               { role: 'user', content: correction },
             ]);
@@ -297,7 +299,7 @@ export async function verifyCoachingWeekDatabase(
             assert(!body.includes('planPreview'));
             assert(!body.includes('replyKind'));
             assert.deepEqual(wire.input.slice(0, 6), [
-              { role: 'user', content: 'Help me train for local trails.' },
+              { role: 'user', content: goal },
               { role: 'assistant', content: question },
               { role: 'user', content: correction },
               { role: 'assistant', content: secondQuestion },
@@ -417,7 +419,7 @@ export async function verifyCoachingWeekDatabase(
           kind: 'send',
           operationId: randomUUID(),
           revision: 1,
-          text: 'Help me train for local trails.',
+          text: goal,
         };
         assert.equal((await post('commands', send)).statusCode, 409);
         assert.equal(calls.length, 0);
@@ -442,6 +444,9 @@ export async function verifyCoachingWeekDatabase(
         }
         const coach: CoachingView = (await sent).json().draft;
         assert.equal(coach.proposedPlan, null);
+        assert.equal(coach.profileSharing, true);
+        assert.deepEqual(coach.messages[0], { role: 'user', content: goal });
+        assert(!JSON.stringify(coach).includes('165lbs'));
         assert.deepEqual(coach.messages.at(-1), {
           role: 'assistant',
           content: question,
