@@ -10216,6 +10216,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   const thread = screen.root
     .findAllByType('Text')
     .flatMap((node) => (typeof node.props.children === 'string' ? [node.props.children] : []));
+  assert.match(text(screen), /Questions/);
   for (const item of questions) assert.ok(text(screen).includes(item));
   assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'View full reply' }).length, 0);
   const expectedTurns = [prompt, followUp, summary];
@@ -10230,7 +10231,12 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     1,
   );
   assert.match(text(screen), /Uses two metered OpenAI requests/);
-  for (const [day, workout] of schedule) assert.ok(thread.includes(`${day} · ${workout}`));
+  for (const heading of ['Weekly template', 'Day', 'Training', 'Why this fits'])
+    assert.ok(thread.includes(heading));
+  for (const [day, workout] of schedule) {
+    assert.ok(thread.includes(day));
+    assert.ok(thread.includes(workout));
+  }
   assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'View full plan' }).length, 0);
   assert.equal(draft.proposedPlan, revised);
   assert.deepEqual(writes, ['consent', 'send', 'send']);

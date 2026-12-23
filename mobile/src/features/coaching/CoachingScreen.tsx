@@ -3,7 +3,7 @@ import { openCoachingWeek } from './coachingWeekFlow';
 import { TrainingError, trainingRequest, type TrainingState } from '../training/trainingApi';
 import { accountRequestHeaders } from '../account/accountRequestHeaders.ts';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
+import { AppState, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Action, Notice, Page, colors, ui } from '../../components/Design';
 import {
   coachingConsentVersion,
@@ -108,6 +108,19 @@ async function request(path: string, token: string, signal: AbortSignal, body?: 
   return draft;
 }
 
+const templateStyles = StyleSheet.create({
+  card: {
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 10,
+    backgroundColor: colors.surface,
+  },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 8 },
+  day: { flexBasis: '26%', flexShrink: 1 },
+  training: { flex: 1, minWidth: 0 },
+  divider: { borderTopWidth: 1, borderTopColor: colors.line },
+});
+
 function CoachingTemplate({
   preview,
 }: {
@@ -115,14 +128,40 @@ function CoachingTemplate({
 }) {
   return (
     <View style={{ gap: 10 }}>
-      <View style={{ gap: 6 }}>
-        {preview.schedule.map((row) => (
-          <Text key={row} style={ui.label}>
-            {row}
+      <Text accessibilityRole="header" style={ui.section}>
+        Weekly template
+      </Text>
+      <View style={templateStyles.card}>
+        <View style={templateStyles.row}>
+          <Text accessibilityRole="header" style={[ui.label, templateStyles.day]}>
+            Day
           </Text>
-        ))}
+          <Text accessibilityRole="header" style={[ui.label, templateStyles.training]}>
+            Training
+          </Text>
+        </View>
+        {preview.schedule.map((row, index) => {
+          const columns = /^(\S+?)\s*[:·–—-]\s*(\S.*)$/.exec(row);
+          return (
+            <View key={index} style={[templateStyles.row, templateStyles.divider]}>
+              {columns ? (
+                <>
+                  <Text style={[ui.label, templateStyles.day]}>{columns[1]}</Text>
+                  <Text style={[ui.copy, templateStyles.training]}>{columns[2]}</Text>
+                </>
+              ) : (
+                <Text style={[ui.copy, templateStyles.training]}>{row}</Text>
+              )}
+            </View>
+          );
+        })}
       </View>
-      <Text style={ui.copy}>{preview.summary.join(' ')}</Text>
+      <View style={{ gap: 2 }}>
+        <Text accessibilityRole="header" style={ui.label}>
+          Why this fits
+        </Text>
+        <Text style={ui.copy}>{preview.summary.join(' ')}</Text>
+      </View>
     </View>
   );
 }
@@ -523,6 +562,9 @@ export function CoachingScreen(props: Props) {
                     paragraph(message.content)
                   ) : message.replyKind === 'clarification' && message.questions?.length ? (
                     <View style={{ gap: 8 }}>
+                      <Text accessibilityRole="header" style={ui.label}>
+                        Questions
+                      </Text>
                       {message.questions.map((question, i) => (
                         <Text key={i} style={ui.copy}>
                           {message.questions!.length > 1 ? `${i + 1}. ` : ''}
