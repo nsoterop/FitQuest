@@ -132,6 +132,10 @@ export async function verifyCoachingWeekDatabase(
         'Would you like me to expand this into a detailed week?',
       ].join('\n');
       assert.equal(coachingReply(plainHeadings).isPlan, true);
+      assert.deepEqual(coachingPlanExcerpt('(1) Workout 1: Run\n(2) Workout 2: Lift').schedule, [
+        'Workout 1 · Run',
+        'Workout 2 · Lift',
+      ]);
       assert.deepEqual(coachingPlanExcerpt(plainHeadings), {
         summary: ['Pair easy running with focused strength.', 'This keeps the week manageable.'],
         schedule: [

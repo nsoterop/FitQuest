@@ -54,7 +54,7 @@ export function compactCoachingPreview(value: unknown): CoachingPlanPreview | nu
 export function coachingPlanExcerpt(text: string): CoachingPlanPreview {
   const { summaryLength, scheduleLength, scheduleLines } = coachingPreviewLimits;
   const day =
-    /^(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|day [1-7])\b/i;
+    /^(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|(?:day|workout|session) [1-7])\b/i;
   const short = (line: string, limit: number) =>
     line.length > limit
       ? `${line
@@ -67,7 +67,7 @@ export function coachingPlanExcerpt(text: string): CoachingPlanPreview {
     .map((raw) =>
       raw
         .replace(/^[\s#>*|–•-]+/, '')
-        .replace(/^\d+[.)]\s+/, '')
+        .replace(/^(?:\d+[.)]|\(\d+\))\s+/, '')
         .replace(/[*_`]/g, '')
         .trim(),
     )
@@ -118,7 +118,7 @@ export function coachingPlanExcerpt(text: string): CoachingPlanPreview {
       continue;
     }
     inSchedule = true;
-    const key = /^day /i.test(label) ? label.toLowerCase() : label.toLowerCase().slice(0, 3);
+    const key = /\d$/.test(label) ? label.toLowerCase() : label.toLowerCase().slice(0, 3);
     const rest = line.slice(label.length).trim();
     if (heading) saveRow(heading.key, heading.label, heading.sessions);
     heading = undefined;

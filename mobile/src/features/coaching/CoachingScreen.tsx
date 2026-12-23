@@ -96,16 +96,51 @@ function CoachingPlanMessage({
   preview,
   expanded,
   toggle,
+  isPlan,
 }: {
   source: string;
   preview: ReturnType<typeof compactCoachingPreview>;
   expanded: boolean;
   toggle: () => void;
+  isPlan: boolean;
 }) {
   const { summary, schedule } = preview ?? coachingPlanExcerpt(source);
+  const plain = source
+    .replace(/^[\s#>*|–•-]+/gm, '')
+    .replace(/[*_`]/g, '')
+    .trim();
+  const question = isPlan
+    ? undefined
+    : plain
+        .split(/[.!\n]/)
+        .filter((part) => /[?？]$/.test(part.trim()))
+        .at(-1)
+        ?.trim();
+  const link = isPlan
+    ? expanded
+      ? 'Hide full plan'
+      : 'View full plan'
+    : expanded
+      ? 'Hide full reply'
+      : 'View full reply';
   return (
     <View style={{ gap: 6 }}>
-      {summary.length > 0 && <Text style={ui.copy}>{summary.join(' ')}</Text>}
+      {question ? (
+        <Text style={ui.copy} numberOfLines={3}>
+          {question.slice(0, 150)}
+        </Text>
+      ) : summary.length > 0 ? (
+        <Text style={ui.copy}>{summary.join(' ')}</Text>
+      ) : null}
+      {!question && summary.length === 0 && schedule.length === 0 && (
+        <Text style={ui.copy} numberOfLines={3}>
+          {source
+            .replace(/^[\s#>*|–•-]+/, '')
+            .replace(/[*_`]/g, '')
+            .trim()
+            .slice(0, 150)}
+        </Text>
+      )}
       {schedule.length > 0 && (
         <View style={{ gap: 3 }}>
           {schedule.map((row, i) => (
@@ -118,13 +153,11 @@ function CoachingPlanMessage({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={expanded ? 'Hide full plan' : 'View full plan'}
+        accessibilityLabel={link}
         onPress={toggle}
         style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}
       >
-        <Text style={[ui.label, { color: colors.action }]}>
-          {expanded ? 'Hide full plan' : 'View full plan'}
-        </Text>
+        <Text style={[ui.label, { color: colors.action }]}>{link}</Text>
       </Pressable>
       {expanded && <WorkoutMarkdown source={source} coaching />}
     </View>
@@ -413,6 +446,15 @@ export function CoachingScreen(props: Props) {
                 message.replyKind === undefined &&
                 !/[?？]/.test(message.content) &&
                 coachingPlanExcerpt(message.content).schedule.length > 0;
+              const isPlan =
+                message.role === 'assistant' &&
+                (latestPlan ||
+                  legacyPlan ||
+                  message.replyKind === 'proposal' ||
+                  !!message.planPreview ||
+                  isCoachingProposal(message.content));
+              const compactReply =
+                isPlan || message.content.length > 240 || message.content.split('\n').length > 4;
               const expanded =
                 expandedPlan?.index === index && expandedPlan?.messageCount === messages.length;
               return (
@@ -433,13 +475,10 @@ export function CoachingScreen(props: Props) {
                   <Text style={ui.label}>{message.role === 'user' ? 'You' : 'Coach'}</Text>
                   {message.role === 'user' ? (
                     paragraph(message.content)
-                  ) : latestPlan ||
-                    legacyPlan ||
-                    message.replyKind === 'proposal' ||
-                    isCoachingProposal(message.content) ||
-                    !!message.planPreview ? (
+                  ) : compactReply ? (
                     <CoachingPlanMessage
                       source={message.content}
+                      isPlan={isPlan}
                       preview={compactCoachingPreview(message.planPreview)}
                       expanded={expanded}
                       toggle={() =>

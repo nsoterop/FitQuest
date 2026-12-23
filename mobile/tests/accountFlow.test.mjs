@@ -10257,9 +10257,18 @@ test('older coaching proposals give faithful excerpts while saved clarification 
     'Tuesday: tell me if you want strength or an easier run.',
     'Clarification ends here without a question mark.',
   ].join('\n');
+  const unrecognized = [
+    'Build consistency with short practice sessions.',
+    '',
+    'Example strength session',
+    'Detailed notes deliberately kept behind the full reply. '.repeat(8),
+    'What equipment can you use?',
+  ].join('\n');
   draft.messages = [
     { role: 'user', content: 'Plan a running week.' },
     { role: 'assistant', content: legacyPlan },
+    { role: 'user', content: 'Tell me more about the sessions.' },
+    { role: 'assistant', content: unrecognized, replyKind: 'clarification' },
     { role: 'user', content: 'My weekdays changed.' },
     { role: 'assistant', content: clarification },
   ];
@@ -10283,6 +10292,11 @@ test('older coaching proposals give faithful excerpts while saved clarification 
   t.after(async () => act(async () => screen.unmount()));
   assert.match(text(screen), /Mon · Easy run/);
   assert.match(text(screen), /Clarification ends here without a question mark/);
+  assert.match(text(screen), /What equipment can you use/);
+  assert.doesNotMatch(text(screen), /Detailed notes deliberately kept/);
+  await act(async () => press(screen, 'View full reply'));
+  assert.match(text(screen), /Detailed notes deliberately kept/);
+  await act(async () => press(screen, 'Hide full reply'));
   assert.doesNotMatch(text(screen), /optional detail about the original Saturday route/);
   assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Create week' }).length, 0);
   await act(async () => press(screen, 'View full plan'));
