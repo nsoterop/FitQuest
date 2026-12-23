@@ -17,6 +17,7 @@ export type CoachingMessage = {
   replyKind?: 'clarification' | 'proposal' | 'unavailable';
   planAvailable?: boolean;
   templateOnly?: boolean;
+  questions?: string[];
   planPreview?: CoachingPlanPreview;
 };
 

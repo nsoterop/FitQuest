@@ -36,11 +36,14 @@ const schema = object({
 });
 
 type FormatSource = { dates: string[]; text: string; reports: string[]; workoutExtras?: string };
-export const coachingReplyName = 'coaching_template_v2';
+export const coachingReplyName = 'coaching_template_v3';
 export const coachingQuestionLimit = 2;
 const { summaryLines, summaryLength, scheduleLength } = coachingPreviewLimits;
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 const shortMessage = 360;
+const maxQuestions = 4;
+const maxQuestionLength = 180;
+const completeQuestion = /^[^?？\r\n]+[?？]$/;
 const shortSession = scheduleLength - 'Mon: '.length;
 const shortText = (maxLength: number, allowQuestions = false) => ({
   type: 'string',
@@ -55,7 +58,20 @@ function proposalSchema(remainingQuestions: number) {
     reply: {
       anyOf: [
         ...(remainingQuestions
-          ? [object({ kind: kindField('clarification'), message: shortText(shortMessage, true) })]
+          ? [
+              object({
+                kind: kindField('clarification'),
+                questions: {
+                  type: 'array',
+                  minItems: 1,
+                  maxItems: maxQuestions,
+                  items: {
+                    ...shortText(maxQuestionLength, true),
+                    pattern: completeQuestion.source,
+                  },
+                },
+              }),
+            ]
           : []),
         object({
           kind: kindField('proposal'),
@@ -78,8 +94,14 @@ function proposalSchema(remainingQuestions: number) {
 export function coachingReply(value: unknown, remainingQuestions: number) {
   const reply = (value as { reply?: Record<string, unknown> } | null)?.reply;
   if (reply && typeof reply === 'object') {
-    const { kind, message, summary, schedule } = reply;
-    if (kind === 'proposal' && message === undefined && schedule && typeof schedule === 'object') {
+    const { kind, message, questions, summary, schedule } = reply;
+    if (
+      kind === 'proposal' &&
+      message === undefined &&
+      questions === undefined &&
+      schedule &&
+      typeof schedule === 'object'
+    ) {
       const labels = weekdays.flatMap((day) => {
         const session = (schedule as Record<string, unknown>)[day];
         return typeof session === 'string' &&
@@ -104,16 +126,39 @@ export function coachingReply(value: unknown, remainingQuestions: number) {
           planPreview,
         } as const;
     }
-    if (
-      (kind === 'unavailable' || (kind === 'clarification' && remainingQuestions > 0)) &&
-      summary === undefined &&
-      schedule === undefined &&
-      typeof message === 'string' &&
-      !!message.trim() &&
-      [...message].length <= shortMessage &&
-      (kind !== 'unavailable' || !/[?？]/.test(message))
-    )
-      return { text: message, kind } as const;
+    if (summary === undefined && schedule === undefined) {
+      if (
+        kind === 'clarification' &&
+        remainingQuestions > 0 &&
+        message === undefined &&
+        Array.isArray(questions) &&
+        questions.length >= 1 &&
+        questions.length <= maxQuestions &&
+        questions.every(
+          (question: unknown): question is string =>
+            typeof question === 'string' &&
+            completeQuestion.test(question.trim()) &&
+            !!question.trim().slice(0, -1).trim() &&
+            [...question.trim()].length <= maxQuestionLength,
+        )
+      ) {
+        const readable = questions.map((question) => question.trim());
+        const text =
+          readable.length === 1
+            ? readable[0]!
+            : readable.map((question, i) => `${i + 1}. ${question}`).join('\n');
+        return { text, kind, questions: readable } as const;
+      }
+      if (
+        kind === 'unavailable' &&
+        questions === undefined &&
+        typeof message === 'string' &&
+        !!message.trim() &&
+        [...message].length <= shortMessage &&
+        !/[?？]/.test(message)
+      )
+        return { text: message, kind } as const;
+    }
   }
   throw new OnboardingError(422, 'invalid_coaching_reply');
 }
@@ -155,7 +200,7 @@ export function prepareCoaching(
                 ? `At most ${remainingQuestions} clarification ${remainingQuestions === 1 ? 'round remains' : 'rounds remain'}. If the information is sufficient, propose the plan now.`
                 : 'The clarification limit is reached. Give a suitable weekly template with reasonable assumptions, or explain briefly if it cannot be provided. Do not ask more questions.',
               'For proposal, write only the reusable weekly template in schedule and a brief why-it-fits explanation in summary. The schedule keys already identify the days; write only the training for that day in each value. Name workout types and purposes, include rest, and place both sessions on the same line when applicable. Reflect the athlete’s stated split, constraints, and exceptions. Explain the fit in two short sentences. Leave exercises, sets, reps, targets, progression details, follow-up questions and extra offers for later.',
-              'For clarification or unavailable, put only the short message in message. An unavailable message must not ask follow-up questions.',
+              'For clarification, return the necessary questions as separate complete sentences in questions. Use at most four short questions in this round. Make each question understandable on its own and end it with a question mark. For unavailable, put only the short explanation in message and do not ask follow-up questions.',
             ].join('\n'),
             text: {
               format: {

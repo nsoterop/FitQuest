@@ -478,6 +478,7 @@ export function coachingService(
                     role: 'assistant',
                     content: reply.text,
                     replyKind: reply.kind,
+                    ...(reply.questions ? { questions: reply.questions } : {}),
                     ...(reply.planPreview
                       ? { planPreview: reply.planPreview, templateOnly: true }
                       : {}),

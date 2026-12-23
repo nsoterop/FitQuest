@@ -114,7 +114,9 @@ export async function verifyCoachingWeekDatabase(
           'Sun · Rest',
         ],
       });
-      const clarification = (message: string) => ({ reply: { kind: 'clarification', message } });
+      const clarification = (...questions: string[]) => ({
+        reply: { kind: 'clarification', questions },
+      });
       const summary = [
         'Easy runs build endurance.',
         'Short lifting sessions support trail climbing.',
@@ -135,9 +137,15 @@ export async function verifyCoachingWeekDatabase(
       };
       const revisedProposal = [...preview.schedule, '', ...preview.summary].join('\n');
       assert.equal(coachingReply(clarification(question), 1).kind, 'clarification');
-      const multilingual = 'どの曜日にトレーニングできますか？'.repeat(9);
+      const multilingual = 'トレーニングや活動の時間帯と曜日'.repeat(8) + '？';
       assert(Buffer.byteLength(multilingual) > 360);
       assert.equal(coachingReply(clarification(multilingual), 1).text, multilingual);
+      const grouped = [question, 'What equipment is available?', 'Which days are unavailable?'];
+      assert.deepEqual(coachingReply(clarification(...grouped), 2).questions, grouped);
+      assert.throws(
+        () => coachingReply(clarification(question, 'Which days are'), 2),
+        /invalid_coaching_reply/,
+      );
       assert.throws(() => coachingReply(clarification(question), 0), /invalid_coaching_reply/);
       assert.throws(
         () => coachingReply({ reply: { ...proposal.reply, message: question } }, 2),
@@ -250,11 +258,16 @@ export async function verifyCoachingWeekDatabase(
               { role: 'user', content: 'Help me train for local trails.' },
             ]);
             assert.match(wire.instructions, /2 clarification rounds remain/);
-            assert.equal(wire.text.format.name, 'coaching_template_v2');
+            assert.equal(wire.text.format.name, 'coaching_template_v3');
             assert.deepEqual(
               wire.text.format.schema.properties.reply.anyOf[1].properties.schedule.required,
               ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
             );
+            const questions =
+              wire.text.format.schema.properties.reply.anyOf[0].properties.questions;
+            assert.equal(questions.maxItems, 4);
+            assert.match(question, new RegExp(questions.items.pattern));
+            assert.doesNotMatch('Which days are', new RegExp(questions.items.pattern));
             assert.match(wire.instructions, /no provisional template/);
             startReply();
             return openReply;
@@ -433,6 +446,7 @@ export async function verifyCoachingWeekDatabase(
           role: 'assistant',
           content: question,
           replyKind: 'clarification',
+          questions: [question],
         });
         const premature = await post('commands', {
           kind: 'week',

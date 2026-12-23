@@ -10065,7 +10065,13 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     draft = null;
   const writes = [];
   const prompt = 'Run three days and lift twice.';
-  const question = 'How much time do you have for lifting?';
+  const questions = [
+    'How much time can you reliably set aside for each lifting session, even on a busy workday when you have to fit it in around other commitments?',
+    'What equipment can you use on those days, and is it the same equipment every week or does it depend on where you train?',
+    'Which weekdays can you reliably train, including any days that need to stay free because of work or existing commitments?',
+  ];
+  const question = questions.map((item, index) => `${index + 1}. ${item}`).join('\n');
+  assert(question.length > 360);
   const followUp = 'Keep lifting under 30 minutes.';
   const summary = 'Easy runs build endurance. Short strength work supports steady running.';
   const schedule = [
@@ -10126,7 +10132,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
                 templateOnly: true,
                 planPreview: preview,
               }
-            : { role: 'assistant', content: question, replyKind: 'clarification' },
+            : { role: 'assistant', content: question, replyKind: 'clarification', questions },
         );
       } else if (command.kind === 'week') {
         assert.equal(command.start, '2026-10-05');
@@ -10186,7 +10192,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     await flush();
   });
   assert.deepEqual(writes, ['consent', 'send']);
-  assert.match(text(screen), /How much time do you have for lifting/);
+  assert.ok(text(screen).includes(questions[0]));
   assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Create week' }).length, 0);
   assert.ok(input(screen, 'Coaching options'));
   for (const label of [
@@ -10210,7 +10216,9 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   const thread = screen.root
     .findAllByType('Text')
     .flatMap((node) => (typeof node.props.children === 'string' ? [node.props.children] : []));
-  const expectedTurns = [prompt, question, followUp, summary];
+  for (const item of questions) assert.ok(text(screen).includes(item));
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'View full reply' }).length, 0);
+  const expectedTurns = [prompt, followUp, summary];
   assert.deepEqual(
     thread.filter((value) => expectedTurns.includes(value)),
     expectedTurns,

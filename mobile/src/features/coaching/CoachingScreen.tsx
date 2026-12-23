@@ -521,6 +521,15 @@ export function CoachingScreen(props: Props) {
                   <Text style={ui.label}>{message.role === 'user' ? 'You' : 'Coach'}</Text>
                   {message.role === 'user' ? (
                     paragraph(message.content)
+                  ) : message.replyKind === 'clarification' && message.questions?.length ? (
+                    <View style={{ gap: 8 }}>
+                      {message.questions.map((question, i) => (
+                        <Text key={i} style={ui.copy}>
+                          {message.questions!.length > 1 ? `${i + 1}. ` : ''}
+                          {question}
+                        </Text>
+                      ))}
+                    </View>
                   ) : message.templateOnly && message.planPreview ? (
                     <CoachingTemplate preview={message.planPreview} />
                   ) : compactReply ? (
