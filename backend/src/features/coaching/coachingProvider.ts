@@ -1,6 +1,6 @@
 import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
 import {
-  coachingPlanExcerpt,
+  isCoachingProposal,
   type CoachingCommand,
   type CoachingMessage,
 } from '../../shared/coachingContract.js';
@@ -40,13 +40,7 @@ export const coachingReplyName = 'coaching_plain_reply_v1';
 export function coachingReply(text: unknown) {
   if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 12000)
     throw new OnboardingError(422, 'invalid_coaching_reply');
-  const { schedule } = coachingPlanExcerpt(text);
-  // An offer to add detail can follow a finished proposal in ordinary chat.
-  const withoutOffer = text
-    .trimEnd()
-    .replace(/\n\s*(?:would you like me to|do you want me to|want me to) [^\n]*[?？]$/i, '');
-  const isPlan = !/[?？]/.test(withoutOffer) && schedule.length >= 2;
-  return { text, isPlan };
+  return { text, isPlan: isCoachingProposal(text) };
 }
 
 export function prepareCoaching(

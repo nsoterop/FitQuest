@@ -9,6 +9,7 @@ import {
   coachingConsentVersion,
   coachingDisclosure,
   coachingPlanExcerpt,
+  isCoachingProposal,
   compactCoachingPreview,
   type CoachingCommand,
   type CoachingExtras,
@@ -435,6 +436,7 @@ export function CoachingScreen(props: Props) {
                   ) : latestPlan ||
                     legacyPlan ||
                     message.replyKind === 'proposal' ||
+                    isCoachingProposal(message.content) ||
                     !!message.planPreview ? (
                     <CoachingPlanMessage
                       source={message.content}

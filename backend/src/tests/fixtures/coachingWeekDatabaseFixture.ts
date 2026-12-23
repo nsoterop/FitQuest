@@ -121,6 +121,29 @@ export async function verifyCoachingWeekDatabase(
         coachingPlanExcerpt('| Day | AM | PM |\n| Tue | Easy run | Upper strength |').schedule,
         ['Tue · Easy run + Upper strength'],
       );
+      const plainHeadings = [
+        'Pair easy running with focused strength. This keeps the week manageable.',
+        '### Monday',
+        'AM easy run',
+        'PM upper strength',
+        'Keep the reps smooth. Long coaching detail stays in the full plan.',
+        '**Tuesday** Lower strength',
+        '### Day 3 — Rest',
+        'Would you like me to expand this into a detailed week?',
+      ].join('\n');
+      assert.equal(coachingReply(plainHeadings).isPlan, true);
+      assert.deepEqual(coachingPlanExcerpt(plainHeadings), {
+        summary: ['Pair easy running with focused strength.', 'This keeps the week manageable.'],
+        schedule: [
+          'Monday · AM easy run + PM upper strength',
+          'Tuesday · Lower strength',
+          'Day 3 · Rest',
+        ],
+      });
+      assert.equal(
+        coachingReply('Monday: Tell me if you can train.\nTuesday: Confirm your equipment.').isPlan,
+        false,
+      );
       const weekText = [
         '### Monday — AM easy run',
         'Easy run: 20 minutes at conversational effort.',
@@ -376,6 +399,14 @@ export async function verifyCoachingWeekDatabase(
           replyKind: 'proposal',
         });
         assert.equal((await get()).json().draft.messages.at(-1).content, revisedProposal);
+        // A previously saved plain proposal can be recovered without any new AI call.
+        await owner.query(
+          `UPDATE fitquest.coaching_drafts
+           SET draft = jsonb_set(draft, '{latestIsPlan}', 'false'::jsonb)
+           WHERE user_id = $1`,
+          [account.userId],
+        );
+        assert.equal((await get()).json().draft.proposedPlan, revisedProposal);
         const start = revised.starts.at(-1)!;
         dates = Array.from({ length: 7 }, (_, i) =>
           new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10),

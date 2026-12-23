@@ -74,8 +74,20 @@ export function coachingPlanExcerpt(text: string): CoachingPlanPreview {
     .filter(Boolean);
   const rows = new Map<string, string>();
   const introduction: string[] = [];
+  let heading: { key: string; label: string; sessions: string[] } | undefined;
   let inSchedule = false;
   let splitColumns = false;
+  function saveRow(key: string, label: string, sessions: string[]) {
+    const usable = sessions
+      .map((cell) => cell.trim())
+      .filter(
+        (cell) =>
+          cell &&
+          !/^[-–—]+$|^(?:confirm|tell me|let me know|can you|are you|do you)\b|[?？]/i.test(cell),
+      );
+    if (usable.length && !rows.has(key))
+      rows.set(key, short(`${label} · ${usable.join(' + ')}`, scheduleLength));
+  }
   for (const line of lines) {
     if (/^day\s*\|/i.test(line)) {
       inSchedule = true;
@@ -84,28 +96,64 @@ export function coachingPlanExcerpt(text: string): CoachingPlanPreview {
     }
     const label = line.match(day)?.[0];
     if (!label) {
-      if (!inSchedule && /[.!]$/.test(line)) introduction.push(line);
+      if (heading) {
+        if (
+          /^(?:am|pm|morning|evening)\b/i.test(line) ||
+          (!heading.sessions.length &&
+            /^(?:upper|lower|strength|lift|run|walk|rest|mobility|recovery|interval|full.body|off)\b/i.test(
+              line,
+            ))
+        ) {
+          heading.sessions.push(line);
+        } else {
+          saveRow(heading.key, heading.label, heading.sessions);
+          heading = undefined;
+        }
+      }
+      if (!inSchedule && !line.includes('|') && /[.!]$/.test(line)) {
+        introduction.push(
+          ...(line.match(/[^.!?]+[.!]+(?:\s|$)/g) ?? [line]).map((part) => part.trim()),
+        );
+      }
       continue;
     }
-    const rest = line.slice(label.length);
-    if (!/^\s*[:|.·–—-]/.test(rest)) continue;
     inSchedule = true;
-    const sessions = rest
-      .replace(/^[\s:|.·–—-]+/, '')
-      .split('|')
-      .slice(0, splitColumns ? 2 : 1)
-      .map((cell) => cell.trim())
-      .filter((cell) => cell && !/^[-–—]+$/.test(cell));
     const key = /^day /i.test(label) ? label.toLowerCase() : label.toLowerCase().slice(0, 3);
-    if (sessions.length && !rows.has(key))
-      rows.set(key, short(`${label} · ${sessions.join(' + ')}`, scheduleLength));
+    const rest = line.slice(label.length).trim();
+    if (heading) saveRow(heading.key, heading.label, heading.sessions);
+    heading = undefined;
+    if (!rest || /^[:.·–—-]$/.test(rest)) {
+      heading = { key, label, sessions: [] };
+      continue;
+    }
+    saveRow(
+      key,
+      label,
+      rest
+        .replace(/^[\s:|.·–—-]+/, '')
+        .split('|')
+        .slice(0, splitColumns ? 2 : 1),
+    );
   }
+  if (heading) saveRow(heading.key, heading.label, heading.sessions);
   return {
     summary: introduction
       .slice(0, coachingPreviewLimits.summaryLines)
       .map((line) => short(line, summaryLength)),
     schedule: [...rows.values()].slice(0, scheduleLines),
   };
+}
+
+export function isCoachingProposal(text: string) {
+  // A finished plan can include a friendly offer in an ordinary chat reply.
+  // Keep actual questions about missing inputs visible and require a concrete schedule.
+  const withoutOffer = text
+    .trimEnd()
+    .replace(
+      /(?:^|[.!]\s+|\n)\s*(?:[>*_-]+\s*)?(?:if you (?:want|like)[^.!?？]*,\s*)?(?:would you like (?:me to|a|the)|do you want (?:me to|a|the)|want (?:me to|a|the)|shall I|can I) [^\n?？]*[?？][*_]*$/i,
+      '',
+    );
+  return !/[?？]/.test(withoutOffer) && coachingPlanExcerpt(text).schedule.length >= 2;
 }
 
 export const coachingExtras = ['within', 'outside'] as const;

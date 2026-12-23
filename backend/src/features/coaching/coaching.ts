@@ -4,10 +4,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { reserveAI } from '../../ai/allowance.js';
 import type { OnboardingProvider, ProviderResult } from '../../ai/onboardingProvider.js';
-import type {
-  CoachingCommand,
-  CoachingReceipt,
-  CoachingView,
+import {
+  isCoachingProposal,
+  type CoachingCommand,
+  type CoachingReceipt,
+  type CoachingView,
 } from '../../shared/coachingContract.js';
 import { documentPlanVersion } from '../../shared/documentPlanContract.js';
 import type { Account } from '../account/auth.js';
@@ -117,7 +118,8 @@ export function coachingService(
   function proposedPlan(draft: Draft) {
     const reply = latest(draft);
     if (draft.week || draft.savedPlanId) return reply;
-    if (!reply || draft.latestIsPlan === false) return null;
+    if (!reply) return null;
+    if (draft.latestIsPlan === false) return isCoachingProposal(reply) ? reply : null;
     if (draft.latestIsPlan === true) return reply;
     // Older transcripts had no reply classification. Require visible schedule cues.
     return !/[?？]/.test(reply) &&

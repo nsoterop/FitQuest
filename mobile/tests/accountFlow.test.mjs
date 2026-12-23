@@ -10079,10 +10079,9 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   ];
   const revised = [
     summary,
-    '| Day | Session | Notes |',
-    '| --- | --- | --- |',
-    ...schedule.map(([day, workout]) => `| ${day} | ${workout} |`),
+    ...schedule.map(([day, workout]) => `### ${day} ${workout}`),
     'Keep the Saturday effort conversational even on hills.',
+    'Would you like me to expand this into a detailed week?',
   ].join('\n');
   const response = (value) => ({ ok: true, status: 200, json: async () => structuredClone(value) });
   globalThis.fetch = async (url, options) => {
