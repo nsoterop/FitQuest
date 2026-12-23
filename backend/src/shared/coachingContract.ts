@@ -31,7 +31,7 @@ export function compactCoachingPreview(value: unknown): CoachingPlanPreview | nu
         (line) =>
           typeof line !== 'string' ||
           !line.trim() ||
-          line.length > length ||
+          [...line].length > length ||
           /[\r\n\u2028\u2029]/.test(line),
       )
     )

@@ -36,44 +36,64 @@ const schema = object({
 });
 
 type FormatSource = { dates: string[]; text: string; reports: string[]; workoutExtras?: string };
-export const coachingReplyName = 'coaching_template_v1';
+export const coachingReplyName = 'coaching_template_v2';
 export const coachingQuestionLimit = 2;
-const { summaryLines, summaryLength, scheduleLines, scheduleLength } = coachingPreviewLimits;
-const lines = (count: number, length: number) => ({
-  type: 'array',
-  minItems: count,
-  maxItems: count,
-  items: { type: 'string', minLength: 1, maxLength: length },
+const { summaryLines, summaryLength, scheduleLength } = coachingPreviewLimits;
+const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+const shortMessage = 360;
+const shortSession = scheduleLength - 'Mon: '.length;
+const shortText = (maxLength: number, allowQuestions = false) => ({
+  type: 'string',
+  minLength: 1,
+  maxLength,
+  ...(allowQuestions ? {} : { pattern: '^[^?？]+$' }),
 });
+const kindField = (kind: string) => ({ type: 'string', enum: [kind] });
 
 function proposalSchema(remainingQuestions: number) {
   return object({
-    kind: {
-      type: 'string',
-      enum: remainingQuestions
-        ? ['clarification', 'proposal', 'unavailable']
-        : ['proposal', 'unavailable'],
-    },
-    message: { type: ['string', 'null'] },
-    preview: {
+    reply: {
       anyOf: [
-        { type: 'null' },
+        ...(remainingQuestions
+          ? [object({ kind: kindField('clarification'), message: shortText(shortMessage, true) })]
+          : []),
         object({
-          summary: lines(summaryLines, summaryLength),
-          schedule: lines(scheduleLines, scheduleLength),
+          kind: kindField('proposal'),
+          summary: {
+            type: 'array',
+            minItems: summaryLines,
+            maxItems: summaryLines,
+            items: shortText(summaryLength),
+          },
+          schedule: object(
+            Object.fromEntries(weekdays.map((day) => [day, shortText(shortSession)])),
+          ),
         }),
+        object({ kind: kindField('unavailable'), message: shortText(shortMessage) }),
       ],
     },
   });
 }
 
 export function coachingReply(value: unknown, remainingQuestions: number) {
-  const validText = (text: unknown, bytes: number): text is string =>
-    typeof text === 'string' && !!text.trim() && Buffer.byteLength(text) <= bytes;
-  if (value && typeof value === 'object') {
-    const { kind, message, plan, preview } = value as Record<string, unknown>;
-    if (kind === 'proposal' && message === null && plan === undefined) {
-      const planPreview = compactCoachingPreview(preview);
+  const reply = (value as { reply?: Record<string, unknown> } | null)?.reply;
+  if (reply && typeof reply === 'object') {
+    const { kind, message, summary, schedule } = reply;
+    if (kind === 'proposal' && message === undefined && schedule && typeof schedule === 'object') {
+      const labels = weekdays.flatMap((day) => {
+        const session = (schedule as Record<string, unknown>)[day];
+        return typeof session === 'string' &&
+          session.trim() &&
+          [...session.trim()].length <= shortSession
+          ? [`${day}: ${session.trim().replace(/\s+/g, ' ')}`]
+          : [];
+      });
+      const sentences = Array.isArray(summary)
+        ? summary.map((line: unknown) =>
+            typeof line === 'string' ? line.replace(/\s+/g, ' ').trim() : line,
+          )
+        : summary;
+      const planPreview = compactCoachingPreview({ summary: sentences, schedule: labels });
       if (
         planPreview &&
         ![...planPreview.summary, ...planPreview.schedule].some((line) => /[?？]/.test(line))
@@ -86,9 +106,11 @@ export function coachingReply(value: unknown, remainingQuestions: number) {
     }
     if (
       (kind === 'unavailable' || (kind === 'clarification' && remainingQuestions > 0)) &&
-      plan === undefined &&
-      preview === null &&
-      validText(message, 360) &&
+      summary === undefined &&
+      schedule === undefined &&
+      typeof message === 'string' &&
+      !!message.trim() &&
+      [...message].length <= shortMessage &&
       (kind !== 'unavailable' || !/[?？]/.test(message))
     )
       return { text: message, kind } as const;
@@ -132,8 +154,8 @@ export function prepareCoaching(
               remainingQuestions
                 ? `At most ${remainingQuestions} clarification ${remainingQuestions === 1 ? 'round remains' : 'rounds remain'}. If the information is sufficient, propose the plan now.`
                 : 'The clarification limit is reached. Give a suitable weekly template with reasonable assumptions, or explain briefly if it cannot be provided. Do not ask more questions.',
-              'For proposal, write only the reusable weekly template in preview.schedule and a brief why-it-fits explanation in preview.summary. Use one Monday-to-Sunday line per day starting with its day name. Name workout types and purposes, include rest, and place both sessions on the same line when applicable. Reflect the athlete’s stated split, constraints, and exceptions. Explain the fit in two short sentences. Leave exercises, sets, reps, targets, progression details, follow-up questions and extra offers for later. Set message to null.',
-              'For clarification or unavailable, put only the short message in message and set preview to null. An unavailable message must not ask follow-up questions.',
+              'For proposal, write only the reusable weekly template in schedule and a brief why-it-fits explanation in summary. The schedule keys already identify the days; write only the training for that day in each value. Name workout types and purposes, include rest, and place both sessions on the same line when applicable. Reflect the athlete’s stated split, constraints, and exceptions. Explain the fit in two short sentences. Leave exercises, sets, reps, targets, progression details, follow-up questions and extra offers for later.',
+              'For clarification or unavailable, put only the short message in message. An unavailable message must not ask follow-up questions.',
             ].join('\n'),
             text: {
               format: {

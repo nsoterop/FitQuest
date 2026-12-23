@@ -496,7 +496,7 @@ export function CoachingScreen(props: Props) {
                   !!message.planPreview ||
                   isCoachingProposal(message.content));
               const shortClarification =
-                message.replyKind === 'clarification' && message.content.length <= 360;
+                message.replyKind === 'clarification' && [...message.content].length <= 360;
               const compactReply =
                 isPlan ||
                 (!shortClarification &&

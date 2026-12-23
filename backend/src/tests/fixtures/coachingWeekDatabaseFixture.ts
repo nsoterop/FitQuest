@@ -114,40 +114,43 @@ export async function verifyCoachingWeekDatabase(
           'Sun · Rest',
         ],
       });
-      const clarification = (message: string) => ({
-        kind: 'clarification',
-        message,
-        preview: null,
-      });
-      const proposal = {
-        kind: 'proposal',
-        message: null,
-        preview: {
-          summary: ['Easy runs build endurance.', 'Short lifting sessions support trail climbing.'],
-          schedule: [
-            'Mon: Easy run + strength',
-            'Tue: Mobility',
-            'Wed: Rest',
-            'Thu: Hills',
-            'Fri: Rest',
-            'Sat: Easy run',
-            'Sun: Rest',
-          ],
-        },
+      const clarification = (message: string) => ({ reply: { kind: 'clarification', message } });
+      const summary = [
+        'Easy runs build endurance.',
+        'Short lifting sessions support trail climbing.',
+      ];
+      const schedule = {
+        Mon: 'Easy run + strength',
+        Tue: 'Mobility',
+        Wed: 'Rest',
+        Thu: 'Hills',
+        Fri: 'Rest',
+        Sat: 'Easy run',
+        Sun: 'Rest',
       };
-      const revisedProposal = [...proposal.preview.schedule, '', ...proposal.preview.summary].join(
-        '\n',
-      );
+      const proposal = { reply: { kind: 'proposal', summary, schedule } };
+      const preview = {
+        summary,
+        schedule: Object.entries(schedule).map(([day, training]) => `${day}: ${training}`),
+      };
+      const revisedProposal = [...preview.schedule, '', ...preview.summary].join('\n');
       assert.equal(coachingReply(clarification(question), 1).kind, 'clarification');
+      const multilingual = 'どの曜日にトレーニングできますか？'.repeat(9);
+      assert(Buffer.byteLength(multilingual) > 360);
+      assert.equal(coachingReply(clarification(multilingual), 1).text, multilingual);
       assert.throws(() => coachingReply(clarification(question), 0), /invalid_coaching_reply/);
       assert.throws(
-        () => coachingReply({ ...proposal, message: question }, 2),
+        () => coachingReply({ reply: { ...proposal.reply, message: question } }, 2),
+        /invalid_coaching_reply/,
+      );
+      assert.throws(
+        () => coachingReply({ reply: { ...proposal.reply, schedule: { Mon: schedule.Mon } } }, 0),
         /invalid_coaching_reply/,
       );
       assert.deepEqual(coachingReply(proposal, 0), {
         text: revisedProposal,
         kind: 'proposal',
-        planPreview: proposal.preview,
+        planPreview: preview,
       });
       const plainHeadings = [
         'Pair easy running with focused strength. This keeps the week manageable.',
@@ -247,8 +250,11 @@ export async function verifyCoachingWeekDatabase(
               { role: 'user', content: 'Help me train for local trails.' },
             ]);
             assert.match(wire.instructions, /2 clarification rounds remain/);
-            assert.equal(wire.text.format.name, 'coaching_template_v1');
-            assert.equal(wire.text.format.schema.properties.plan, undefined);
+            assert.equal(wire.text.format.name, 'coaching_template_v2');
+            assert.deepEqual(
+              wire.text.format.schema.properties.reply.anyOf[1].properties.schedule.required,
+              ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+            );
             assert.match(wire.instructions, /no provisional template/);
             startReply();
             return openReply;
@@ -264,7 +270,7 @@ export async function verifyCoachingWeekDatabase(
           }
           if (calls.length === 3) {
             assert.doesNotMatch(
-              JSON.stringify(wire.text.format.schema.properties.kind),
+              JSON.stringify(wire.text.format.schema.properties.reply),
               /clarification/,
             );
             assert.match(wire.instructions, /clarification limit is reached/);
@@ -460,7 +466,7 @@ export async function verifyCoachingWeekDatabase(
           role: 'assistant',
           content: revisedProposal,
           replyKind: 'proposal',
-          planPreview: proposal.preview,
+          planPreview: preview,
           templateOnly: true,
         });
         assert.equal((await get()).json().draft.messages.at(-1).content, revisedProposal);
@@ -469,7 +475,7 @@ export async function verifyCoachingWeekDatabase(
         assert.equal(compact.json().draft.hasProposal, true);
         assert.equal(compact.json().draft.proposedPlan, null);
         assert.equal(compact.json().draft.messages.at(-1).content, '');
-        assert.deepEqual(compact.json().draft.messages.at(-1).planPreview, proposal.preview);
+        assert.deepEqual(compact.json().draft.messages.at(-1).planPreview, preview);
         assert.equal(compact.json().draft.messages.at(-1).templateOnly, true);
         assert.equal(compact.json().draft.messages.at(-1).planAvailable, false);
         const detailPath = `/coaching/plan?revision=${revised.revision}&index=${revised.messages.length - 1}`;
