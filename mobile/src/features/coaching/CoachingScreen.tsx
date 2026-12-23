@@ -7,6 +7,8 @@ import { AppState, Keyboard, Pressable, Text, TextInput, View } from 'react-nati
 import { Action, Notice, Page, colors, ui } from '../../components/Design';
 import {
   coachingConsentVersion,
+  compactCoachingHeader,
+  hasCoachingProposal,
   coachingDisclosure,
   coachingPlanExcerpt,
   isCoachingProposal,
@@ -60,17 +62,27 @@ class CoachingError extends Error {
   }
 }
 
-async function request(path: string, token: string, signal: AbortSignal, body?: unknown) {
+async function coachingResponse(
+  path: string,
+  token: string,
+  signal: AbortSignal,
+  body?: unknown,
+  query?: URLSearchParams,
+) {
   const url = new URL(process.env.EXPO_PUBLIC_API_URL ?? '');
   if (url.protocol !== 'https:' || url.username || url.password || !token || signal.aborted)
     throw new CoachingError('unavailable');
   url.pathname = `${url.pathname.replace(/\/$/, '')}/coaching${path}`;
-  url.search = '';
+  url.search = query?.toString() ?? '';
   url.hash = '';
   const response = await fetch(url.toString(), {
     signal,
     method: body === undefined ? 'GET' : 'POST',
-    headers: { ...accountRequestHeaders(token), 'Content-Type': 'application/json' },
+    headers: {
+      ...accountRequestHeaders(token),
+      [compactCoachingHeader]: '1',
+      'Content-Type': 'application/json',
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (response.status === 401) throw new CoachingError('session_ended');
@@ -78,6 +90,11 @@ async function request(path: string, token: string, signal: AbortSignal, body?: 
   const result = await response.json();
   if (!response.ok)
     throw new CoachingError(typeof result?.code === 'string' ? result.code : 'unavailable');
+  return result;
+}
+
+async function request(path: string, token: string, signal: AbortSignal, body?: unknown) {
+  const result = await coachingResponse(path, token, signal, body);
   const draft: CoachingView | null = result.draft;
   if (
     draft !== null &&
@@ -93,12 +110,14 @@ async function request(path: string, token: string, signal: AbortSignal, body?: 
 
 function CoachingPlanMessage({
   source,
+  expandedSource,
   preview,
   expanded,
   toggle,
   isPlan,
 }: {
   source: string;
+  expandedSource?: string;
   preview: ReturnType<typeof compactCoachingPreview>;
   expanded: boolean;
   toggle: () => void;
@@ -159,7 +178,7 @@ function CoachingPlanMessage({
       >
         <Text style={[ui.label, { color: colors.action }]}>{link}</Text>
       </Pressable>
-      {expanded && <WorkoutMarkdown source={source} coaching />}
+      {expanded && <WorkoutMarkdown source={expandedSource ?? source} coaching />}
     </View>
   );
 }
@@ -174,7 +193,11 @@ export function CoachingScreen(props: Props) {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
-  const [expandedPlan, setExpandedPlan] = useState<{ index: number; messageCount: number }>();
+  const [expandedPlan, setExpandedPlan] = useState<{
+    index: number;
+    messageCount: number;
+    text?: string;
+  }>();
   const [showWeekText, setShowWeekText] = useState(false);
   const [notice, setNotice] = useState('');
   const [extras, setExtras] = useState<CoachingExtras>();
@@ -398,7 +421,7 @@ export function CoachingScreen(props: Props) {
       : '';
 
   const canCreate = draft?.sharing || !!draft?.savedPlanId;
-  const proposal = draft?.proposedPlan;
+  const proposal = hasCoachingProposal(draft);
   const composer = !draft?.savedPlanId && !guidedDraftFound;
   const messages = draft?.messages ?? [];
   const latestReply = messages.at(-1)?.role === 'assistant' ? messages.length - 1 : -1;
@@ -439,7 +462,7 @@ export function CoachingScreen(props: Props) {
               <Action label="Check saved conversation" onPress={() => void refresh()} />
             )}
             {messages.map((message, index) => {
-              const latestPlan = index === latestReply && proposal === message.content;
+              const latestPlan = index === latestReply && proposal;
               const legacyPlan =
                 index !== latestReply &&
                 message.role === 'assistant' &&
@@ -479,13 +502,38 @@ export function CoachingScreen(props: Props) {
                     <CoachingPlanMessage
                       source={message.content}
                       isPlan={isPlan}
-                      preview={compactCoachingPreview(message.planPreview)}
-                      expanded={expanded}
-                      toggle={() =>
-                        setExpandedPlan(
-                          expanded ? undefined : { index, messageCount: messages.length },
-                        )
+                      expandedSource={expanded ? expandedPlan.text : undefined}
+                      preview={
+                        message.planAvailable
+                          ? (message.planPreview ?? null)
+                          : compactCoachingPreview(message.planPreview)
                       }
+                      expanded={expanded}
+                      toggle={() => {
+                        if (expanded) return setExpandedPlan(undefined);
+                        const target = { index, messageCount: messages.length };
+                        if (!message.planAvailable) return setExpandedPlan(target);
+                        if (!draft) return;
+                        void run(async (signal) => {
+                          setPhase('Opening the full plan…');
+                          const token = await callbacks.current.accessToken();
+                          const query = new URLSearchParams({
+                            revision: String(draft.revision),
+                            index: String(index),
+                          });
+                          const result = await coachingResponse(
+                            '/plan',
+                            token,
+                            signal,
+                            undefined,
+                            query,
+                          );
+                          if (signal.aborted) return;
+                          if (typeof result.text !== 'string' || !result.text.trim())
+                            throw new CoachingError('unavailable');
+                          setExpandedPlan({ ...target, text: result.text });
+                        });
+                      }}
                     />
                   ) : (
                     <WorkoutMarkdown source={message.content} coaching />

@@ -1,7 +1,8 @@
-import type {
-  CoachingCommand,
-  CoachingExtras,
-  CoachingView,
+import {
+  hasCoachingProposal,
+  type CoachingCommand,
+  type CoachingExtras,
+  type CoachingView,
 } from '../../../../backend/src/shared/coachingContract';
 import { documentPlanVersion } from '../../../../backend/src/shared/documentPlanContract';
 import type { TrainingState } from '../training/trainingApi';
@@ -37,7 +38,7 @@ export async function openCoachingWeek(
   let saved = draft;
   let newlyFormatted = false;
   if (!saved.week) {
-    if (!start || !saved.starts.includes(start) || !saved.proposedPlan) return;
+    if (!start || !saved.starts.includes(start) || !hasCoachingProposal(saved)) return;
     const command: CoachingCommand = {
       kind: 'week',
       start,

@@ -1,6 +1,7 @@
 import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
 import {
-  isCoachingProposal,
+  coachingPreviewLimits,
+  compactCoachingPreview,
   type CoachingCommand,
   type CoachingMessage,
 } from '../../shared/coachingContract.js';
@@ -35,12 +36,61 @@ const schema = object({
 });
 
 type FormatSource = { dates: string[]; text: string; reports: string[]; workoutExtras?: string };
-export const coachingReplyName = 'coaching_plain_reply_v1';
+export const coachingReplyName = 'coaching_proposal_v4';
+export const coachingQuestionLimit = 2;
+const { summaryLines, summaryLength, scheduleLines, scheduleLength } = coachingPreviewLimits;
+const lines = (count: number, length: number) => ({
+  type: 'array',
+  minItems: count,
+  maxItems: count,
+  items: { type: 'string', minLength: 1, maxLength: length },
+});
 
-export function coachingReply(text: unknown) {
-  if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 12000)
-    throw new OnboardingError(422, 'invalid_coaching_reply');
-  return { text, isPlan: isCoachingProposal(text) };
+function proposalSchema(remainingQuestions: number) {
+  return object({
+    kind: {
+      type: 'string',
+      enum: remainingQuestions
+        ? ['clarification', 'proposal', 'unavailable']
+        : ['proposal', 'unavailable'],
+    },
+    message: { type: ['string', 'null'] },
+    plan: { type: ['string', 'null'] },
+    preview: {
+      anyOf: [
+        { type: 'null' },
+        object({
+          summary: lines(summaryLines, summaryLength),
+          schedule: lines(scheduleLines, scheduleLength),
+        }),
+      ],
+    },
+  });
+}
+
+export function coachingReply(value: unknown, remainingQuestions: number) {
+  const validText = (text: unknown, bytes: number): text is string =>
+    typeof text === 'string' && !!text.trim() && Buffer.byteLength(text) <= bytes;
+  if (value && typeof value === 'object') {
+    const { kind, message, plan, preview } = value as Record<string, unknown>;
+    if (kind === 'proposal' && message === null && validText(plan, 12000)) {
+      const planPreview = compactCoachingPreview(preview);
+      if (
+        planPreview &&
+        ![...planPreview.summary, ...planPreview.schedule].some((line) => /[?？]/.test(line))
+      )
+        return { text: plan, kind, planPreview } as const;
+    }
+    if (
+      (kind === 'unavailable' || (kind === 'clarification' && remainingQuestions > 0)) &&
+      plan === null &&
+      preview === null &&
+      validText(message, 360) &&
+      (kind !== 'unavailable' || !/[?？]/.test(message))
+    )
+      return { text: message, kind } as const;
+  }
+  throw new OnboardingError(422, 'invalid_coaching_reply');
 }
 
 export function prepareCoaching(
@@ -49,6 +99,7 @@ export function prepareCoaching(
   tokens: number,
   kind: CoachingCommand['kind'],
   format?: FormatSource,
+  remainingQuestions = coachingQuestionLimit,
 ) {
   const transcript = input.map(({ role, content }) => ({ role, content }));
   const body = JSON.stringify({
@@ -70,10 +121,27 @@ export function prepareCoaching(
           text: { format: { type: 'json_schema', name: coachingFormatName, schema, strict: true } },
           input: JSON.stringify(format),
         }
-      : {
-          input: transcript,
-          ...(kind === 'week' ? { instructions: sessionTimeGuidance } : {}),
-        }),
+      : kind === 'send'
+        ? {
+            input: transcript,
+            instructions: [
+              'Coach naturally using the conversation. Ask one short, necessary clarification only if the missing answer would materially change a suitable plan. Combine directly related unknowns in that question. Never include a plan or preview with a clarification.',
+              remainingQuestions
+                ? `At most ${remainingQuestions} clarification ${remainingQuestions === 1 ? 'round remains' : 'rounds remain'}. If the information is sufficient, propose the plan now.`
+                : 'The clarification limit is reached. Give a suitable plan with stated reasonable assumptions, or explain briefly if a suitable plan cannot be provided. Do not ask more questions.',
+              'For proposal, put the full useful plan in plan. Separately write two short complete sentences about how it serves the athlete’s goals in preview.summary and a concise Monday-to-Sunday schedule in preview.schedule, one line per day starting with its day name, including rest and all split sessions. Keep the preview faithful to the plan. Keep exercises, prescriptions, and extra explanation out of the preview. Do not ask follow-up questions in a proposal. Set message to null.',
+              'For clarification or unavailable, put only the short message in message and set plan and preview to null. An unavailable message must not ask follow-up questions.',
+            ].join('\n'),
+            text: {
+              format: {
+                type: 'json_schema',
+                name: coachingReplyName,
+                schema: proposalSchema(remainingQuestions),
+                strict: true,
+              },
+            },
+          }
+        : { input: transcript, instructions: sessionTimeGuidance }),
   });
   const bytes = Buffer.byteLength(body);
   if (bytes > 48_000) throw new OnboardingError(422, 'context_limit');

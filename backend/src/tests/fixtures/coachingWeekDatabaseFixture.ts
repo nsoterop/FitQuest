@@ -14,6 +14,8 @@ import { planningStore } from '../../features/planning/planningStore.js';
 import {
   coachingConsentVersion,
   coachingPlanExcerpt,
+  isCoachingProposal,
+  compactCoachingHeader,
   type CoachingView,
 } from '../../shared/coachingContract.js';
 import { journalStore } from '../../features/journal/journalStore.js';
@@ -26,7 +28,7 @@ export async function verifyCoachingWeekDatabase(
   profiles: ProfileStore,
 ) {
   await t.test(
-    'opt-in coaching preserves plain replies, separately formats the saved week and accepts without spending',
+    'coaching caps clarification, serves the compact preview and accepts the formatted week without spending',
     async () => {
       const account = { userId: randomUUID(), sessionId: randomUUID() };
       const other = { userId: randomUUID(), sessionId: randomUUID() };
@@ -112,15 +114,40 @@ export async function verifyCoachingWeekDatabase(
           'Sun · Rest',
         ],
       });
-      assert.equal(coachingReply(question).isPlan, false);
-      assert.equal(coachingReply('Tell me what equipment you have').isPlan, false);
-      assert.equal(coachingReply('Mon: Run\nTue: Rest\nCan you train Monday?').isPlan, false);
-      assert.deepEqual(coachingReply(revisedProposal), { text: revisedProposal, isPlan: true });
-      assert.equal(coachingReply(`${revisedProposal}\nWant me to expand this?`).isPlan, true);
-      assert.deepEqual(
-        coachingPlanExcerpt('| Day | AM | PM |\n| Tue | Easy run | Upper strength |').schedule,
-        ['Tue · Easy run + Upper strength'],
+      const clarification = (message: string) => ({
+        kind: 'clarification',
+        message,
+        plan: null,
+        preview: null,
+      });
+      const proposal = {
+        kind: 'proposal',
+        message: null,
+        plan: revisedProposal,
+        preview: {
+          summary: ['Easy runs build endurance.', 'Short lifting sessions support trail climbing.'],
+          schedule: [
+            'Mon: Easy run + strength',
+            'Tue: Mobility',
+            'Wed: Rest',
+            'Thu: Hills',
+            'Fri: Rest',
+            'Sat: Easy run',
+            'Sun: Rest',
+          ],
+        },
+      };
+      assert.equal(coachingReply(clarification(question), 1).kind, 'clarification');
+      assert.throws(() => coachingReply(clarification(question), 0), /invalid_coaching_reply/);
+      assert.throws(
+        () => coachingReply({ ...proposal, message: question }, 2),
+        /invalid_coaching_reply/,
       );
+      assert.deepEqual(coachingReply(proposal, 0), {
+        text: revisedProposal,
+        kind: 'proposal',
+        planPreview: proposal.preview,
+      });
       const plainHeadings = [
         'Pair easy running with focused strength. This keeps the week manageable.',
         '### Monday',
@@ -131,7 +158,7 @@ export async function verifyCoachingWeekDatabase(
         '### Day 3 — Rest',
         'Would you like me to expand this into a detailed week?',
       ].join('\n');
-      assert.equal(coachingReply(plainHeadings).isPlan, true);
+      assert.equal(isCoachingProposal(plainHeadings), true);
       assert.deepEqual(coachingPlanExcerpt('(1) Workout 1: Run\n(2) Workout 2: Lift').schedule, [
         'Workout 1 · Run',
         'Workout 2 · Lift',
@@ -145,7 +172,7 @@ export async function verifyCoachingWeekDatabase(
         ],
       });
       assert.equal(
-        coachingReply('Monday: Tell me if you can train.\nTuesday: Confirm your equipment.').isPlan,
+        isCoachingProposal('Monday: Tell me if you can train.\nTuesday: Confirm your equipment.'),
         false,
       );
       const weekText = [
@@ -188,6 +215,8 @@ export async function verifyCoachingWeekDatabase(
         finishReply = resolve;
       });
       let formatFails = true;
+      const secondQuestion = 'What equipment do you have available?';
+      const equipment = 'I have dumbbells and a bench.';
       let dates: string[] = [];
       const provider: OnboardingProvider = {
         model: 'synthetic-coach',
@@ -216,8 +245,8 @@ export async function verifyCoachingWeekDatabase(
             assert.deepEqual(wire.input, [
               { role: 'user', content: 'Help me train for local trails.' },
             ]);
-            assert.equal(wire.instructions, undefined);
-            assert.equal(wire.text, undefined);
+            assert.match(wire.instructions, /2 clarification rounds remain/);
+            assert.equal(wire.text.format.name, 'coaching_proposal_v4');
             startReply();
             return openReply;
           }
@@ -227,22 +256,35 @@ export async function verifyCoachingWeekDatabase(
               { role: 'assistant', content: question },
               { role: 'user', content: correction },
             ]);
-            assert.equal(wire.instructions, undefined);
-            assert.equal(wire.text, undefined);
-            return { rawText: revisedProposal, usage };
+            assert.match(wire.instructions, /1 clarification round remains/);
+            return { proposal: clarification(secondQuestion), usage };
           }
           if (calls.length === 3) {
+            assert.doesNotMatch(
+              JSON.stringify(wire.text.format.schema.properties.kind),
+              /clarification/,
+            );
+            assert.match(wire.instructions, /clarification limit is reached/);
+            assert.deepEqual(wire.input.slice(-2), [
+              { role: 'assistant', content: secondQuestion },
+              { role: 'user', content: equipment },
+            ]);
+            return { proposal, usage };
+          }
+          if (calls.length === 4) {
             assert(!body.includes('planPreview'));
             assert(!body.includes('replyKind'));
-            assert.deepEqual(wire.input.slice(0, 4), [
+            assert.deepEqual(wire.input.slice(0, 6), [
               { role: 'user', content: 'Help me train for local trails.' },
               { role: 'assistant', content: question },
               { role: 'user', content: correction },
+              { role: 'assistant', content: secondQuestion },
+              { role: 'user', content: equipment },
               { role: 'assistant', content: revisedProposal },
             ]);
-            assert.match(wire.input[4].content, new RegExp(dates[0]!));
-            assert.match(wire.input[4].content, new RegExp(dates[6]!));
-            assert.match(wire.input[4].content, /warm-up and cooldown separately outside/);
+            assert.match(wire.input[6].content, new RegExp(dates[0]!));
+            assert.match(wire.input[6].content, new RegExp(dates[6]!));
+            assert.match(wire.input[6].content, /warm-up and cooldown separately outside/);
             assert.match(wire.instructions, /per session or for the whole day/);
             assert.match(wire.instructions, /aim close to it without exceeding it/);
             assert.match(
@@ -257,7 +299,7 @@ export async function verifyCoachingWeekDatabase(
           }
           assert.equal(wire.text.format.name, 'coaching_week_v1');
           assert.equal(JSON.parse(wire.input).text, weekText);
-          assert.equal(JSON.parse(wire.input).reports.at(-1), correction);
+          assert.equal(JSON.parse(wire.input).reports.at(-1), equipment);
           assert.match(JSON.parse(wire.input).workoutExtras, /separately outside/);
           assert.equal(typeof wire.instructions, 'string');
           assert.doesNotMatch(wire.instructions, /Never combine questions and a plan/);
@@ -368,7 +410,7 @@ export async function verifyCoachingWeekDatabase(
           assert.equal(calls.length, 1);
         } finally {
           finishReply({
-            rawText: question,
+            proposal: clarification(question),
             usage,
           });
         }
@@ -388,7 +430,7 @@ export async function verifyCoachingWeekDatabase(
         assert.equal(premature.statusCode, 409);
         assert.equal(premature.json().code, 'coaching_plan_required');
         assert.equal(calls.length, 1);
-        const revised: CoachingView = (
+        const second: CoachingView = (
           await post('commands', {
             kind: 'send',
             operationId: randomUUID(),
@@ -396,21 +438,48 @@ export async function verifyCoachingWeekDatabase(
             text: correction,
           })
         ).json().draft;
+        assert.equal(second.proposedPlan, null);
+        assert.equal(second.messages.at(-1)?.content, secondQuestion);
+        const revised: CoachingView = (
+          await post('commands', {
+            kind: 'send',
+            operationId: randomUUID(),
+            revision: second.revision,
+            text: equipment,
+          })
+        ).json().draft;
         assert.equal(revised.proposedPlan, revisedProposal);
         assert.deepEqual(revised.messages.at(-1), {
           role: 'assistant',
           content: revisedProposal,
           replyKind: 'proposal',
+          planPreview: proposal.preview,
         });
         assert.equal((await get()).json().draft.messages.at(-1).content, revisedProposal);
-        // A previously saved plain proposal can be recovered without any new AI call.
-        await owner.query(
-          `UPDATE fitquest.coaching_drafts
-           SET draft = jsonb_set(draft, '{latestIsPlan}', 'false'::jsonb)
-           WHERE user_id = $1`,
-          [account.userId],
+        const compactHeaders = { authorization: 'Bearer coach', [compactCoachingHeader]: '1' };
+        const compact = await app.inject({ url: '/coaching', headers: compactHeaders });
+        assert.equal(compact.json().draft.hasProposal, true);
+        assert.equal(compact.json().draft.proposedPlan, null);
+        assert.equal(compact.json().draft.messages.at(-1).content, '');
+        assert.deepEqual(compact.json().draft.messages.at(-1).planPreview, proposal.preview);
+        assert(!compact.body.includes('Run before lifting'));
+        const detailPath = `/coaching/plan?revision=${revised.revision}&index=${revised.messages.length - 1}`;
+        const detail = await app.inject({ url: detailPath, headers: compactHeaders });
+        assert.equal(detail.json().text, revisedProposal);
+        assert.equal(
+          (await app.inject({ url: detailPath, headers: { authorization: 'Bearer other' } }))
+            .statusCode,
+          409,
         );
-        assert.equal((await get()).json().draft.proposedPlan, revisedProposal);
+        assert.equal(
+          (
+            await app.inject({
+              url: detailPath.replace(`revision=${revised.revision}`, 'revision=1'),
+              headers: compactHeaders,
+            })
+          ).statusCode,
+          409,
+        );
         const start = revised.starts.at(-1)!;
         dates = Array.from({ length: 7 }, (_, i) =>
           new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10),
@@ -426,7 +495,7 @@ export async function verifyCoachingWeekDatabase(
         ).json().draft;
         assert.equal(plain.week?.text, weekText);
         assert.deepEqual(plain.week?.dates, dates);
-        assert.equal(calls.length, 3);
+        assert.equal(calls.length, 4);
         const format = { kind: 'format', operationId: randomUUID(), revision: plain.revision };
         const failed: CoachingView = (await post('commands', format)).json().draft;
         assert.equal(failed.receipts.at(-1)?.error, 'incomplete');
@@ -435,7 +504,7 @@ export async function verifyCoachingWeekDatabase(
           (await post('commands', format)).json().draft.receipts.at(-1).error,
           'incomplete',
         );
-        assert.equal(calls.length, 4);
+        assert.equal(calls.length, 5);
         formatFails = false;
         const saved: CoachingView = (
           await post('commands', {
@@ -536,14 +605,14 @@ export async function verifyCoachingWeekDatabase(
           (await post('consent', { ...consent, granted: false })).json().draft.sharing,
           false,
         );
-        assert.equal(calls.length, 5);
+        assert.equal(calls.length, 6);
         const totals = (
           await owner.query(
             "SELECT sum(actual_micro) AS cost, count(*) AS count FROM fitquest.onboarding_attempts WHERE user_id=$1 AND state='settled'",
             [account.userId],
           )
         ).rows[0];
-        assert.deepEqual(totals, { cost: '500', count: '5' });
+        assert.deepEqual(totals, { cost: '600', count: '6' });
       } finally {
         await app.close();
       }

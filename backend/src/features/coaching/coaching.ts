@@ -5,6 +5,7 @@ import type { Pool, PoolClient } from 'pg';
 import { reserveAI } from '../../ai/allowance.js';
 import type { OnboardingProvider, ProviderResult } from '../../ai/onboardingProvider.js';
 import {
+  coachingPlanExcerpt,
   isCoachingProposal,
   type CoachingCommand,
   type CoachingReceipt,
@@ -18,6 +19,7 @@ import { checkTimeZone, planDates } from '../planning/trainingSummary.js';
 import {
   coachingReply,
   coachingReplyName,
+  coachingQuestionLimit,
   formattedCoachingWeek,
   prepareCoaching,
 } from './coachingProvider.js';
@@ -26,6 +28,7 @@ type Operation = CoachingReceipt & { attempt: string; hash: string; until: numbe
 type Draft = Pick<CoachingView, 'revision' | 'sharing' | 'messages' | 'week' | 'savedPlanId'> & {
   id: string;
   latestIsPlan?: boolean;
+  structuredReply?: boolean;
   weekExtras?: string;
   zone: string;
   consentRevision: number;
@@ -34,6 +37,41 @@ type Draft = Pick<CoachingView, 'revision' | 'sharing' | 'messages' | 'week' | '
 const timeoutMs = 120_000;
 const tokenLimits = { send: 2000, week: 3500, format: 8000 } as const;
 const dayMs = 86_400_000;
+
+function planMessage(view: CoachingView, index: number) {
+  const message = view.messages[index];
+  if (
+    message?.role === 'assistant' &&
+    (message.replyKind === 'proposal' ||
+      !!message.planPreview ||
+      (index === view.messages.length - 1 && view.proposedPlan === message.content) ||
+      (message.replyKind === undefined && isCoachingProposal(message.content)))
+  )
+    return message;
+}
+
+export function compactCoachingResult(result: { draft: CoachingView | null }, compact: boolean) {
+  const { draft } = result;
+  if (!compact || !draft) return result;
+  return {
+    draft: {
+      ...draft,
+      hasProposal: !!draft.proposedPlan,
+      proposedPlan: null,
+      messages: draft.messages.map((message, index) =>
+        planMessage(draft, index)
+          ? {
+              role: 'assistant' as const,
+              content: '',
+              replyKind: 'proposal' as const,
+              planAvailable: true,
+              planPreview: message.planPreview ?? coachingPlanExcerpt(message.content),
+            }
+          : message,
+      ),
+    },
+  };
+}
 
 export function coachingService(
   pool: Pool,
@@ -119,7 +157,8 @@ export function coachingService(
     const reply = latest(draft);
     if (draft.week || draft.savedPlanId) return reply;
     if (!reply) return null;
-    if (draft.latestIsPlan === false) return isCoachingProposal(reply) ? reply : null;
+    if (draft.latestIsPlan === false)
+      return !draft.structuredReply && isCoachingProposal(reply) ? reply : null;
     if (draft.latestIsPlan === true) return reply;
     // Older transcripts had no reply classification. Require visible schedule cues.
     return !/[?？]/.test(reply) &&
@@ -190,6 +229,20 @@ export function coachingService(
         async (client) => {
           const draft = await current(client, account);
           return { draft: draft ? view(draft) : null };
+        },
+        { readOnly: true },
+      ),
+
+    readPlan: (account: Account, revision: number, index: number) =>
+      tx(
+        account,
+        async (client) => {
+          const draft = await current(client, account);
+          if (!draft || draft.revision !== revision)
+            throw new OnboardingError(409, 'revision_conflict');
+          const message = planMessage(view(draft), index);
+          if (!message) throw new OnboardingError(409, 'coaching_plan_required');
+          return { text: message.content };
         },
         { readOnly: true },
       ),
@@ -282,7 +335,22 @@ export function coachingService(
               }
             : undefined;
         const tokens = tokenLimits[command.kind];
-        const request = prepareCoaching(provider, transcript, tokens, command.kind, format);
+        const remainingQuestions = Math.max(
+          0,
+          coachingQuestionLimit -
+            draft.messages.filter(
+              (message) =>
+                message.replyKind === 'clarification' && !isCoachingProposal(message.content),
+            ).length,
+        );
+        const request = prepareCoaching(
+          provider,
+          transcript,
+          tokens,
+          command.kind,
+          format,
+          remainingQuestions,
+        );
         const attempt = randomUUID();
         await client.query(
           `INSERT INTO fitquest.onboarding_attempts
@@ -322,6 +390,7 @@ export function coachingService(
                 transcript,
                 dates,
                 tokens,
+                remainingQuestions,
                 consentRevision: draft.consentRevision,
               },
         };
@@ -400,16 +469,18 @@ export function coachingService(
               if (command.kind === 'format')
                 await materialize(client, account, draft, result?.proposal);
               else if (command.kind === 'send') {
-                const reply = coachingReply(result?.rawText);
+                const reply = coachingReply(result?.proposal, work.remainingQuestions);
                 draft.messages = [
                   ...work.transcript,
                   {
                     role: 'assistant',
                     content: reply.text,
-                    replyKind: reply.isPlan ? 'proposal' : 'clarification',
+                    replyKind: reply.kind,
+                    ...(reply.planPreview ? { planPreview: reply.planPreview } : {}),
                   },
                 ];
-                draft.latestIsPlan = reply.isPlan;
+                draft.latestIsPlan = reply.kind === 'proposal';
+                draft.structuredReply = true;
                 draft.week = null;
               } else {
                 const text = result?.rawText;

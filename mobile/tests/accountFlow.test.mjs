@@ -10064,6 +10064,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   let profileSaved = false,
     draft = null;
   const writes = [];
+  let fullPlanReads = 0;
   const prompt = 'Run three days and lift twice.';
   const question = 'How much time do you have for lifting?';
   const followUp = 'Keep lifting under 30 minutes.';
@@ -10083,6 +10084,18 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     'Keep the Saturday effort conversational even on hills.',
     'Would you like me to expand this into a detailed week?',
   ].join('\n');
+  const preview = {
+    summary: ['Easy runs build endurance.', 'Short strength work supports steady running.'],
+    schedule: schedule.map(([day, workout]) => `${day} · ${workout}`),
+  };
+  const view = () =>
+    coachingReply(
+      draft && {
+        ...draft,
+        hasProposal: !!draft.proposedPlan,
+        proposedPlan: null,
+      },
+    );
   const response = (value) => ({ ok: true, status: 200, json: async () => structuredClone(value) });
   globalThis.fetch = async (url, options) => {
     const path = new URL(url).pathname;
@@ -10095,12 +10108,20 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
       return response(
         draft?.savedPlanId ? saved : { summary: null, plans: [], coachingAvailable: true },
       );
-    if (path === '/coaching') return coachingReply(draft);
+    if (path === '/coaching/plan') {
+      const query = new URL(url).searchParams;
+      assert.equal(options.method, 'GET');
+      assert.equal(query.get('revision'), String(draft.revision));
+      assert.equal(query.get('index'), String(draft.messages.length - 1));
+      fullPlanReads++;
+      return response({ text: revised });
+    }
+    if (path === '/coaching') return view();
     if (path === '/coaching/consent') {
       writes.push('consent');
       assert.equal(JSON.parse(options.body).granted, true);
       draft = draftForCoaching();
-      return coachingReply(draft);
+      return view();
     }
     if (path === '/coaching/commands') {
       const command = JSON.parse(options.body);
@@ -10112,7 +10133,13 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
         draft.messages.push(
           { role: 'user', content: command.text },
           draft.proposedPlan
-            ? { role: 'assistant', content: revised, replyKind: 'proposal' }
+            ? {
+                role: 'assistant',
+                content: '',
+                replyKind: 'proposal',
+                planAvailable: true,
+                planPreview: preview,
+              }
             : { role: 'assistant', content: question, replyKind: 'clarification' },
         );
       } else if (command.kind === 'week') {
@@ -10124,7 +10151,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
       }
       draft.revision += 2;
       draft.receipts.push({ id: command.operationId, kind: command.kind, status: 'completed' });
-      return coachingReply(draft);
+      return view();
     }
     if (path === '/training/accept') {
       writes.push('accept');
@@ -10212,7 +10239,12 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   for (const [day, workout] of schedule) assert.ok(thread.includes(`${day} · ${workout}`));
   assert.doesNotMatch(text(screen), /Saturday effort conversational/);
   assert.equal(input(screen, 'View full plan').props.accessibilityState.expanded, false);
-  await act(async () => press(screen, 'View full plan'));
+  assert.equal(fullPlanReads, 0);
+  await act(async () => {
+    press(screen, 'View full plan');
+    await flush();
+  });
+  assert.equal(fullPlanReads, 1);
   assert.match(text(screen), /Saturday effort conversational/);
   assert.equal(input(screen, 'Hide full plan').props.accessibilityState.expanded, true);
   await act(async () => press(screen, 'Hide full plan'));

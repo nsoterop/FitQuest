@@ -19,10 +19,11 @@ import {
   type OnboardingService,
 } from './features/onboarding/onboarding.js';
 import { OnboardingError, type Command } from './features/onboarding/onboardingDomain.js';
-import type { CoachingService } from './features/coaching/coaching.js';
+import { compactCoachingResult, type CoachingService } from './features/coaching/coaching.js';
 import {
   coachingConsentVersion,
   coachingExtras,
+  compactCoachingHeader,
   type CoachingCommand,
 } from './shared/coachingContract.js';
 
@@ -312,7 +313,30 @@ export function buildApp(
       ['week', { start: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } }],
       ['format', {}],
     ];
-    app.get('/coaching', privateRoute, (r) => coaching.read(accounts.get(r)!));
+    app.get('/coaching', privateRoute, async (r) =>
+      compactCoachingResult(
+        await coaching.read(accounts.get(r)!),
+        r.headers[compactCoachingHeader] === '1',
+      ),
+    );
+    app.get<{ Querystring: { revision: string; index: string } }>(
+      '/coaching/plan',
+      {
+        ...privateRoute,
+        schema: {
+          querystring: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['revision', 'index'],
+            properties: {
+              revision: { type: 'string', pattern: '^[1-9][0-9]{0,8}$' },
+              index: { type: 'string', pattern: '^(0|[1-9][0-9]{0,2})$' },
+            },
+          },
+        },
+      },
+      (r) => coaching.readPlan(accounts.get(r)!, Number(r.query.revision), Number(r.query.index)),
+    );
     app.post<{ Body: { version: string; granted: boolean; timeZone: string } }>(
       '/coaching/consent',
       {
@@ -330,7 +354,11 @@ export function buildApp(
           },
         },
       },
-      (r) => coaching.consent(accounts.get(r)!, r.body.granted, r.body.timeZone),
+      async (r) =>
+        compactCoachingResult(
+          await coaching.consent(accounts.get(r)!, r.body.granted, r.body.timeZone),
+          r.headers[compactCoachingHeader] === '1',
+        ),
     );
     app.post<{ Body: CoachingCommand }>(
       '/coaching/commands',
@@ -354,9 +382,9 @@ export function buildApp(
           },
         },
       },
-      (r) => {
+      async (r) => {
         const account = accounts.get(r)!;
-        return coaching.command(account, r.body, async () => {
+        const result = await coaching.command(account, r.body, async () => {
           try {
             const active = await options.verifyAccount!(r.headers.authorization!.slice(7));
             return active?.userId === account.userId && active.sessionId === account.sessionId;
@@ -364,6 +392,7 @@ export function buildApp(
             return false;
           }
         });
+        return compactCoachingResult(result, r.headers[compactCoachingHeader] === '1');
       },
     );
   }
