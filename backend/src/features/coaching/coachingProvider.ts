@@ -36,7 +36,7 @@ const schema = object({
 });
 
 type FormatSource = { dates: string[]; text: string; reports: string[]; workoutExtras?: string };
-export const coachingReplyName = 'coaching_proposal_v4';
+export const coachingReplyName = 'coaching_template_v1';
 export const coachingQuestionLimit = 2;
 const { summaryLines, summaryLength, scheduleLines, scheduleLength } = coachingPreviewLimits;
 const lines = (count: number, length: number) => ({
@@ -55,7 +55,6 @@ function proposalSchema(remainingQuestions: number) {
         : ['proposal', 'unavailable'],
     },
     message: { type: ['string', 'null'] },
-    plan: { type: ['string', 'null'] },
     preview: {
       anyOf: [
         { type: 'null' },
@@ -73,17 +72,21 @@ export function coachingReply(value: unknown, remainingQuestions: number) {
     typeof text === 'string' && !!text.trim() && Buffer.byteLength(text) <= bytes;
   if (value && typeof value === 'object') {
     const { kind, message, plan, preview } = value as Record<string, unknown>;
-    if (kind === 'proposal' && message === null && validText(plan, 12000)) {
+    if (kind === 'proposal' && message === null && plan === undefined) {
       const planPreview = compactCoachingPreview(preview);
       if (
         planPreview &&
         ![...planPreview.summary, ...planPreview.schedule].some((line) => /[?？]/.test(line))
       )
-        return { text: plan, kind, planPreview } as const;
+        return {
+          text: [...planPreview.schedule, '', ...planPreview.summary].join('\n'),
+          kind,
+          planPreview,
+        } as const;
     }
     if (
       (kind === 'unavailable' || (kind === 'clarification' && remainingQuestions > 0)) &&
-      plan === null &&
+      plan === undefined &&
       preview === null &&
       validText(message, 360) &&
       (kind !== 'unavailable' || !/[?？]/.test(message))
@@ -125,12 +128,12 @@ export function prepareCoaching(
         ? {
             input: transcript,
             instructions: [
-              'Coach naturally using the conversation. Ask one short, necessary clarification only if the missing answer would materially change a suitable plan. Combine directly related unknowns in that question. Never include a plan or preview with a clarification.',
+              'Coach naturally using the conversation. Ask a brief grouped set of questions only about missing information that would materially change the weekly template. Reuse answers the athlete already gave. Do not ask about preferences that can wait until a later refinement. Return only the questions in a clarification, with no provisional template.',
               remainingQuestions
                 ? `At most ${remainingQuestions} clarification ${remainingQuestions === 1 ? 'round remains' : 'rounds remain'}. If the information is sufficient, propose the plan now.`
-                : 'The clarification limit is reached. Give a suitable plan with stated reasonable assumptions, or explain briefly if a suitable plan cannot be provided. Do not ask more questions.',
-              'For proposal, put the full useful plan in plan. Separately write two short complete sentences about how it serves the athlete’s goals in preview.summary and a concise Monday-to-Sunday schedule in preview.schedule, one line per day starting with its day name, including rest and all split sessions. Keep the preview faithful to the plan. Keep exercises, prescriptions, and extra explanation out of the preview. Do not ask follow-up questions in a proposal. Set message to null.',
-              'For clarification or unavailable, put only the short message in message and set plan and preview to null. An unavailable message must not ask follow-up questions.',
+                : 'The clarification limit is reached. Give a suitable weekly template with reasonable assumptions, or explain briefly if it cannot be provided. Do not ask more questions.',
+              'For proposal, write only the reusable weekly template in preview.schedule and a brief why-it-fits explanation in preview.summary. Use one Monday-to-Sunday line per day starting with its day name. Name workout types and purposes, include rest, and place both sessions on the same line when applicable. Reflect the athlete’s stated split, constraints, and exceptions. Explain the fit in two short sentences. Leave exercises, sets, reps, targets, progression details, follow-up questions and extra offers for later. Set message to null.',
+              'For clarification or unavailable, put only the short message in message and set preview to null. An unavailable message must not ask follow-up questions.',
             ].join('\n'),
             text: {
               format: {

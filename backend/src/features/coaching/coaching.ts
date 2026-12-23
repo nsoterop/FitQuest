@@ -64,7 +64,8 @@ export function compactCoachingResult(result: { draft: CoachingView | null }, co
               role: 'assistant' as const,
               content: '',
               replyKind: 'proposal' as const,
-              planAvailable: true,
+              planAvailable: !message.templateOnly,
+              ...(message.templateOnly ? { templateOnly: true } : {}),
               planPreview: message.planPreview ?? coachingPlanExcerpt(message.content),
             }
           : message,
@@ -241,7 +242,8 @@ export function coachingService(
           if (!draft || draft.revision !== revision)
             throw new OnboardingError(409, 'revision_conflict');
           const message = planMessage(view(draft), index);
-          if (!message) throw new OnboardingError(409, 'coaching_plan_required');
+          if (!message || message.templateOnly)
+            throw new OnboardingError(409, 'coaching_plan_required');
           return { text: message.content };
         },
         { readOnly: true },
@@ -316,7 +318,7 @@ export function coachingService(
           transcript.push({
             role: 'user',
             content:
-              `Give me the detailed workout plan for the first week of this plan, Monday ${dates[0]} through Sunday ${dates[6]}.` +
+              `Turn this weekly template into detailed workouts for the first week, Monday ${dates[0]} through Sunday ${dates[6]}. Keep its training days, sessions, order and rest days. Use the constraints and preferences from our conversation.` +
               (command.extras
                 ? ` ${workoutExtras[command.extras]} Keep any more specific requests from our conversation.`
                 : ''),
@@ -476,7 +478,9 @@ export function coachingService(
                     role: 'assistant',
                     content: reply.text,
                     replyKind: reply.kind,
-                    ...(reply.planPreview ? { planPreview: reply.planPreview } : {}),
+                    ...(reply.planPreview
+                      ? { planPreview: reply.planPreview, templateOnly: true }
+                      : {}),
                   },
                 ];
                 draft.latestIsPlan = reply.kind === 'proposal';

@@ -108,6 +108,25 @@ async function request(path: string, token: string, signal: AbortSignal, body?: 
   return draft;
 }
 
+function CoachingTemplate({
+  preview,
+}: {
+  preview: NonNullable<CoachingView['messages'][number]['planPreview']>;
+}) {
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={{ gap: 6 }}>
+        {preview.schedule.map((row) => (
+          <Text key={row} style={ui.label}>
+            {row}
+          </Text>
+        ))}
+      </View>
+      <Text style={ui.copy}>{preview.summary.join(' ')}</Text>
+    </View>
+  );
+}
+
 function CoachingPlanMessage({
   source,
   expandedSource,
@@ -476,8 +495,12 @@ export function CoachingScreen(props: Props) {
                   message.replyKind === 'proposal' ||
                   !!message.planPreview ||
                   isCoachingProposal(message.content));
+              const shortClarification =
+                message.replyKind === 'clarification' && message.content.length <= 360;
               const compactReply =
-                isPlan || message.content.length > 240 || message.content.split('\n').length > 4;
+                isPlan ||
+                (!shortClarification &&
+                  (message.content.length > 240 || message.content.split('\n').length > 4));
               const expanded =
                 expandedPlan?.index === index && expandedPlan?.messageCount === messages.length;
               return (
@@ -498,6 +521,8 @@ export function CoachingScreen(props: Props) {
                   <Text style={ui.label}>{message.role === 'user' ? 'You' : 'Coach'}</Text>
                   {message.role === 'user' ? (
                     paragraph(message.content)
+                  ) : message.templateOnly && message.planPreview ? (
+                    <CoachingTemplate preview={message.planPreview} />
                   ) : compactReply ? (
                     <CoachingPlanMessage
                       source={message.content}

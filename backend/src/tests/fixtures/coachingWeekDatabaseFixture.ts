@@ -90,7 +90,7 @@ export async function verifyCoachingWeekDatabase(
       }
       const question = 'How much time can you spend on strength workouts?';
       const correction = 'Limit strength sessions to 30 minutes each and put the easy run first.';
-      const revisedProposal = [
+      const legacyProposal = [
         'Short strength sessions support trail climbing.',
         '| Day | Workout | Notes |',
         '| --- | --- | --- |',
@@ -102,7 +102,7 @@ export async function verifyCoachingWeekDatabase(
         '| Sat | Easy run | |',
         '| Sun | Rest | |',
       ].join('\n');
-      assert.deepEqual(coachingPlanExcerpt(revisedProposal), {
+      assert.deepEqual(coachingPlanExcerpt(legacyProposal), {
         summary: ['Short strength sessions support trail climbing.'],
         schedule: [
           'Mon · Easy run + 30 min strength',
@@ -117,13 +117,11 @@ export async function verifyCoachingWeekDatabase(
       const clarification = (message: string) => ({
         kind: 'clarification',
         message,
-        plan: null,
         preview: null,
       });
       const proposal = {
         kind: 'proposal',
         message: null,
-        plan: revisedProposal,
         preview: {
           summary: ['Easy runs build endurance.', 'Short lifting sessions support trail climbing.'],
           schedule: [
@@ -137,6 +135,9 @@ export async function verifyCoachingWeekDatabase(
           ],
         },
       };
+      const revisedProposal = [...proposal.preview.schedule, '', ...proposal.preview.summary].join(
+        '\n',
+      );
       assert.equal(coachingReply(clarification(question), 1).kind, 'clarification');
       assert.throws(() => coachingReply(clarification(question), 0), /invalid_coaching_reply/);
       assert.throws(
@@ -246,7 +247,9 @@ export async function verifyCoachingWeekDatabase(
               { role: 'user', content: 'Help me train for local trails.' },
             ]);
             assert.match(wire.instructions, /2 clarification rounds remain/);
-            assert.equal(wire.text.format.name, 'coaching_proposal_v4');
+            assert.equal(wire.text.format.name, 'coaching_template_v1');
+            assert.equal(wire.text.format.schema.properties.plan, undefined);
+            assert.match(wire.instructions, /no provisional template/);
             startReply();
             return openReply;
           }
@@ -282,6 +285,10 @@ export async function verifyCoachingWeekDatabase(
               { role: 'user', content: equipment },
               { role: 'assistant', content: revisedProposal },
             ]);
+            assert.match(
+              wire.input[6].content,
+              /Keep its training days, sessions, order and rest days/,
+            );
             assert.match(wire.input[6].content, new RegExp(dates[0]!));
             assert.match(wire.input[6].content, new RegExp(dates[6]!));
             assert.match(wire.input[6].content, /warm-up and cooldown separately outside/);
@@ -454,6 +461,7 @@ export async function verifyCoachingWeekDatabase(
           content: revisedProposal,
           replyKind: 'proposal',
           planPreview: proposal.preview,
+          templateOnly: true,
         });
         assert.equal((await get()).json().draft.messages.at(-1).content, revisedProposal);
         const compactHeaders = { authorization: 'Bearer coach', [compactCoachingHeader]: '1' };
@@ -462,10 +470,11 @@ export async function verifyCoachingWeekDatabase(
         assert.equal(compact.json().draft.proposedPlan, null);
         assert.equal(compact.json().draft.messages.at(-1).content, '');
         assert.deepEqual(compact.json().draft.messages.at(-1).planPreview, proposal.preview);
-        assert(!compact.body.includes('Run before lifting'));
+        assert.equal(compact.json().draft.messages.at(-1).templateOnly, true);
+        assert.equal(compact.json().draft.messages.at(-1).planAvailable, false);
         const detailPath = `/coaching/plan?revision=${revised.revision}&index=${revised.messages.length - 1}`;
         const detail = await app.inject({ url: detailPath, headers: compactHeaders });
-        assert.equal(detail.json().text, revisedProposal);
+        assert.equal(detail.statusCode, 409);
         assert.equal(
           (await app.inject({ url: detailPath, headers: { authorization: 'Bearer other' } }))
             .statusCode,
