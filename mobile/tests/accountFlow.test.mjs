@@ -7707,19 +7707,37 @@ test('Progress suggests plan activities, charts recorded results and keeps accou
       results: [{ ...result, sets: [{ weight: 20, unit: 'lb', reps: 8, sets: 1 }] }],
     },
   ];
+  let pending;
+  const weight = {
+    id: randomUUID(),
+    revision: 1,
+    measurement: { value: 155, unit: 'lb', date: '2026-10-05', timeZone: 'UTC' },
+    createdAt: '2026-10-05T12:00:00Z',
+    updatedAt: '2026-10-05T12:00:00Z',
+    deletedAt: null,
+  };
   globalThis.fetch = async (url, options) => {
     assert.equal(options.method, 'GET');
     const path = new URL(url).pathname;
+    if (pending && ['/workout-journal/progress', '/body-weight'].includes(path)) await pending;
     const data =
       path === '/training'
         ? saved
         : path === '/workout-journal/progress'
           ? { workouts, truncated: false }
-          : { items: [], nextOffset: null };
+          : { items: path === '/body-weight' ? [weight] : [], nextOffset: null };
     return { status: 200, json: async () => structuredClone(data) };
   };
+  let release;
+  pending = new Promise((resolve) => (release = resolve));
   let screen = await mountTraining({ initialTab: 'progress' });
   t.after(async () => act(async () => screen.unmount()));
+  assert.match(renderedTrainingText(screen), /Loading workout progress/);
+  assert.doesNotMatch(renderedTrainingText(screen), /No results yet|No runs logged yet/);
+  await act(async () => {
+    release();
+    await flush();
+  });
   assert.equal(input(screen, 'Weekly mileage').props.accessibilityValue.text, '4 mi');
   assert.equal(input(screen, 'Long run').props.accessibilityValue.text, '3 mi · 10:00 /mi');
   assert.match(renderedTrainingText(screen), /1 session · last 28 days/);
@@ -7730,6 +7748,18 @@ test('Progress suggests plan activities, charts recorded results and keeps accou
   await weightPress(screen, 'Hide Front plank');
   await weightPress(screen, 'Done');
   assert.doesNotMatch(renderedTrainingText(screen), /Front plank/);
+  await weightPress(screen, 'Week');
+  pending = new Promise((resolve) => (release = resolve));
+  weight.measurement.value = 156;
+  await weightPress(screen, 'Progress');
+  assert.equal(input(screen, 'Weekly mileage').props.accessibilityValue.text, '4 mi');
+  assert.match(renderedTrainingText(screen), /155 lb/);
+  assert.doesNotMatch(renderedTrainingText(screen), /Loading workout progress|Front plank/);
+  await act(async () => {
+    release();
+    await flush();
+  });
+  assert.match(renderedTrainingText(screen), /156 lb/);
   await act(async () => screen.unmount());
   screen = await mountTraining({ initialTab: 'progress' });
   assert.doesNotMatch(renderedTrainingText(screen), /Front plank/);

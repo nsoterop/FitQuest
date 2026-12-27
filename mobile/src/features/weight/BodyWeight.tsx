@@ -16,7 +16,13 @@ import {
   type WeightReceipt,
   type WeightCommand,
 } from '../../../../backend/src/shared/weightContract';
-type Props = { userId: string; accessToken: () => Promise<string>; onSessionEnded?: () => void };
+type Props = {
+  userId: string;
+  accessToken: () => Promise<string>;
+  onSessionEnded?: () => void;
+  initialList?: WeightList | null;
+  onLoaded?: (list: WeightList) => void;
+};
 const description = (e: WeightEntry, unit: WeightUnit) =>
   e.measurement
     ? `${weightNumber(e.measurement.value, e.measurement.unit, unit)} ${unit} · ${e.measurement.date}`
@@ -24,10 +30,10 @@ const description = (e: WeightEntry, unit: WeightUnit) =>
 export function BodyWeight(props: Props) {
   return <WeightAccount key={props.userId} {...props} />;
 }
-function WeightAccount({ userId, accessToken, onSessionEnded }: Props) {
+function WeightAccount({ userId, accessToken, onSessionEnded, initialList, onLoaded }: Props) {
   const { unit } = useWeightUnits();
-  const [list, setList] = useState<WeightList>({ items: [], nextOffset: null }),
-    [loaded, setLoaded] = useState(false),
+  const [list, setList] = useState<WeightList>(initialList ?? { items: [], nextOffset: null }),
+    [loaded, setLoaded] = useState(!!initialList),
     [ready, setReady] = useState(false),
     [history, setHistory] = useState(false),
     [editing, setEditing] = useState(false),
@@ -133,6 +139,7 @@ function WeightAccount({ userId, accessToken, onSessionEnded }: Props) {
   async function reload(more = false) {
     await run(async (request) => {
       const next = await request<WeightList>(more ? '?offset=' + list.nextOffset : '');
+      if (!more) onLoaded?.(next);
       setList(more ? { items: [...list.items, ...next.items], nextOffset: next.nextOffset } : next);
       setLoaded(true);
     });
@@ -191,6 +198,7 @@ function WeightAccount({ userId, accessToken, onSessionEnded }: Props) {
         command.kind === 'delete' ? 'Weight measurement deleted.' : 'Weight measurement saved.',
       );
       const saved = await request<WeightList>('');
+      onLoaded?.(saved);
       setList(saved);
       setLoaded(true);
     });

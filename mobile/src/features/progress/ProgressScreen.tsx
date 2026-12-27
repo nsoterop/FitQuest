@@ -6,6 +6,7 @@ import { BodyWeight } from '../weight/BodyWeight';
 import type { SavedDocumentPlan } from '../../../../backend/src/shared/documentPlanContract';
 import { journalToday } from '../../../../backend/src/shared/journalContract';
 import type { WorkoutProgress } from '../../../../backend/src/shared/workoutProgress';
+import type { WeightList } from '../../../../backend/src/shared/weightContract';
 import { useDistanceUnits } from '../account/DistanceUnitPreference';
 import { useWeightUnits } from '../account/WeightUnitPreference';
 import { progressPreferenceCache } from '../account/productDraftStorage';
@@ -22,9 +23,19 @@ type Props = {
   onAccount?: () => void;
   onTab: (tab: MainTab) => void;
   plan?: SavedDocumentPlan | null;
+  history: WorkoutProgress | null;
+  onHistory: (history: WorkoutProgress) => void;
+  prefs: ProgressPreferences | null;
+  onPreferences: (preferences: ProgressPreferences) => void;
+  weightList: WeightList | null;
+  onWeightList: (list: WeightList) => void;
 };
-type Preferences = { pinned: string[]; hidden: string[]; titles: Record<string, string> };
-function readPreferences(raw: string | null): Preferences {
+export type ProgressPreferences = {
+  pinned: string[];
+  hidden: string[];
+  titles: Record<string, string>;
+};
+function readPreferences(raw: string | null): ProgressPreferences {
   if (!raw) return { pinned: [weeklyKey], hidden: [], titles: {} };
   const value = JSON.parse(raw);
   if (
@@ -105,12 +116,23 @@ function ProgressRow({ track, featured = false }: { track: Track; featured?: boo
 export function ProgressScreen(props: Props) {
   return <AccountProgress key={props.userId} {...props} />;
 }
-function AccountProgress({ userId, accessToken, onSessionEnded, onAccount, onTab, plan }: Props) {
+function AccountProgress({
+  userId,
+  accessToken,
+  onSessionEnded,
+  onAccount,
+  onTab,
+  plan,
+  history,
+  onHistory,
+  prefs,
+  onPreferences,
+  weightList,
+  onWeightList,
+}: Props) {
   const { unit: distance } = useDistanceUnits(),
     { unit: weight } = useWeightUnits(),
     zone = useJournalZone();
-  const [history, setHistory] = useState<WorkoutProgress | null>(null);
-  const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [managing, setManaging] = useState(false);
   const [more, setMore] = useState(false);
   const [error, setError] = useState('');
@@ -122,12 +144,13 @@ function AccountProgress({ userId, accessToken, onSessionEnded, onAccount, onTab
   token.current = accessToken;
   ended.current = onSessionEnded;
   useEffect(() => {
+    if (prefs) return;
     let current = true;
     void progressPreferenceCache
       .read(userId)
       .then(readPreferences)
       .then((value) => {
-        if (current) setPrefs(value);
+        if (current) onPreferences(value);
       })
       .catch(() => {
         if (current)
@@ -136,7 +159,7 @@ function AccountProgress({ userId, accessToken, onSessionEnded, onAccount, onTab
     return () => {
       current = false;
     };
-  }, [userId]);
+  }, [userId, prefs, onPreferences]);
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
@@ -149,7 +172,7 @@ function AccountProgress({ userId, accessToken, onSessionEnded, onAccount, onTab
       .then((t) => journalRequest<WorkoutProgress>('/progress', t, controller.signal))
       .then((result) => {
         if (live) {
-          setHistory(result);
+          onHistory(result);
           setError('');
         }
       })
@@ -165,8 +188,8 @@ function AccountProgress({ userId, accessToken, onSessionEnded, onAccount, onTab
       clearTimeout(timer);
       sub.remove();
     };
-  }, [userId, refresh]);
-  async function save(change: Pick<Preferences, 'pinned' | 'hidden'>) {
+  }, [userId, refresh, onHistory]);
+  async function save(change: Pick<ProgressPreferences, 'pinned' | 'hidden'>) {
     const keys = [...change.pinned, ...change.hidden];
     const next = {
       ...change,
@@ -179,24 +202,19 @@ function AccountProgress({ userId, accessToken, onSessionEnded, onAccount, onTab
     setSettingsError('');
     try {
       await progressPreferenceCache.write(userId, JSON.stringify(next));
-      setPrefs(next);
+      onPreferences(next);
     } catch {
       setSettingsError('Could not save tracking preferences. Try again.');
     } finally {
       setSaving(false);
     }
   }
-  const tracks = progressTracks(
-    plan,
-    history ?? { workouts: [], truncated: false },
-    journalToday(zone),
-    zone,
-    distance,
-    weight,
-  );
+  const tracks = history
+    ? progressTracks(plan, history, journalToday(zone), zone, distance, weight)
+    : [];
   const selected = prefs ?? { pinned: [], hidden: [], titles: {} };
   for (const [key, title] of Object.entries(selected.titles)) {
-    if (!tracks.some((t) => t.key === key))
+    if (history && !tracks.some((t) => t.key === key))
       tracks.push({ key, title, points: [], latest: 'No results yet', suggested: false });
   }
   const visible = tracks.filter((t) => !selected.hidden.includes(t.key));
@@ -205,7 +223,13 @@ function AccountProgress({ userId, accessToken, onSessionEnded, onAccount, onTab
   const other = visible.filter((t) => !selected.pinned.includes(t.key) && !t.suggested);
   const showAll = more || (!suggested.length && !pinned.length);
   const body = (
-    <BodyWeight userId={userId} accessToken={accessToken} onSessionEnded={onSessionEnded} />
+    <BodyWeight
+      userId={userId}
+      accessToken={accessToken}
+      onSessionEnded={onSessionEnded}
+      initialList={weightList}
+      onLoaded={onWeightList}
+    />
   );
   const showBody = !selected.hidden.includes(bodyKey);
   const pinnedBody = selected.pinned.includes(bodyKey);
@@ -223,7 +247,7 @@ function AccountProgress({ userId, accessToken, onSessionEnded, onAccount, onTab
           compact
           secondary
           label={managing ? 'Done' : 'Manage'}
-          disabled={!prefs || saving}
+          disabled={!history || !prefs || saving}
           onPress={() => setManaging(!managing)}
         />
       </View>

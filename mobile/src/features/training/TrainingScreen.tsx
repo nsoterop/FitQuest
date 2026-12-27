@@ -12,7 +12,9 @@ import {
 import { PlanningPermission } from './PlanningPermission';
 import { isDocumentVersion } from '../../../../backend/src/shared/documentPlanContract';
 import { NutritionScreen } from '../nutrition/NutritionScreen';
-import { ProgressScreen } from '../progress/ProgressScreen';
+import { ProgressScreen, type ProgressPreferences } from '../progress/ProgressScreen';
+import type { WorkoutProgress } from '../../../../backend/src/shared/workoutProgress';
+import type { WeightList } from '../../../../backend/src/shared/weightContract';
 import { CompleteWeekView } from './CompleteWeekView';
 import { Action, Page, ui, Tabs, Notice, type MainTab } from '../../components/Design';
 import {
@@ -109,6 +111,9 @@ function AccountTrainingScreen({
     });
   const lastToday = useRef(localToday(initialState?.summary?.timeZone));
   const [nutritionOpened, setNutritionOpened] = useState(initialTab === 'nutrition');
+  const [progressHistory, setProgressHistory] = useState<WorkoutProgress | null>(null);
+  const [progressPreferences, setProgressPreferences] = useState<ProgressPreferences | null>(null);
+  const [weightList, setWeightList] = useState<WeightList | null>(null);
   const [completionRefresh, setCompletionRefresh] = useState(0);
   const [foregroundCompletionRefresh, setForegroundCompletionRefresh] = useState(0);
   useEffect(() => {
@@ -1061,6 +1066,12 @@ function AccountTrainingScreen({
       )}
       {tab === 'progress' && onboarded && (
         <ProgressScreen
+          history={progressHistory}
+          onHistory={setProgressHistory}
+          prefs={progressPreferences}
+          onPreferences={setProgressPreferences}
+          weightList={weightList}
+          onWeightList={setWeightList}
           plan={
             acceptedPlanForDate(state, localToday(state?.summary?.timeZone))?.documentPlan ??
             state?.plans.map(acceptedTrainingPlan).find((plan) => plan?.documentPlan)?.documentPlan
