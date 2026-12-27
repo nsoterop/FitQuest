@@ -40,6 +40,19 @@ test('library commands reject identity injection, implicit consumption, future-i
     confirmConsumed: true,
   };
   assert(validLibraryCommand(cmd));
+  const batch = {
+    kind: 'logBatch',
+    operationId: randomUUID(),
+    date: cmd.date,
+    timeZone: cmd.timeZone,
+    confirmConsumed: true,
+    items: [{ libraryId: cmd.libraryId, expectedRevision: 1, servings: 0.5 }],
+  };
+  assert(validLibraryCommand(batch));
+  assert(!validLibraryCommand({ ...batch, items: [] }));
+  assert(!validLibraryCommand({ ...batch, items: [...batch.items, ...batch.items] }));
+  assert(!validLibraryCommand({ ...batch, items: [{ ...batch.items[0], servings: 0 }] }));
+  assert(!validLibraryCommand({ ...batch, confirmConsumed: false }));
   for (const change of [
     { userId: randomUUID() },
     { confirmConsumed: false },

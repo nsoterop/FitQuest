@@ -2,6 +2,7 @@ import { DiaryDatePicker } from './DiaryDatePicker';
 import { nutritionTargetRequest, TrainingError } from '../training/trainingApi';
 import type { AcceptedNutrition } from '../../../../backend/src/shared/documentPlanContract';
 import { FoodLibraryScreen } from './FoodLibraryScreen';
+import { SavedMealPicker } from './SavedMealPicker';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { Action, Page, Notice, ui, colors, type MainTab } from '../../components/Design';
@@ -301,6 +302,7 @@ function AccountNutritionScreen({
   targetVersion = '',
 }: Props) {
   const [library, setLibrary] = useState(false),
+    [picking, setPicking] = useState(false),
     [librarySource, setLibrarySource] = useState<FoodEntry | null>(null);
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [date, setDate] = useState(foodToday(zone)),
@@ -748,6 +750,23 @@ function AccountNutritionScreen({
         d.items[index]!.nutrients[n] = { value: null, source: 'unknown' };
     updateDoc(d);
   }
+  if (picking)
+    return (
+      <SavedMealPicker
+        userId={userId}
+        accessToken={accessToken}
+        onSessionEnded={onSessionEnded}
+        date={date}
+        timeZone={zone}
+        onBack={() => setPicking(false)}
+        onAdded={(loggedDate) => {
+          setPicking(false);
+          selectDate(loggedDate);
+          setView('diary');
+          setNotice('Added to your food diary.');
+        }}
+      />
+    );
   if (library)
     return (
       <FoodLibraryScreen
@@ -757,16 +776,6 @@ function AccountNutritionScreen({
         onAccount={onAccount}
         onTab={onTab}
         date={date}
-        backLabel={view === 'compose' ? 'Back to meal' : 'Food diary'}
-        onLogged={
-          view === 'compose'
-            ? () => {
-                setLibrary(false);
-                setView('diary');
-                setNotice('Added to your food diary.');
-              }
-            : undefined
-        }
         sourceEntry={librarySource}
         onBack={() => {
           setLibrary(false);
@@ -878,24 +887,42 @@ function AccountNutritionScreen({
               ) : (
                 <>
                   <Text style={ui.eyebrow}>Calories Logged</Text>
-                  <Text style={[ui.title, { fontSize: 48, lineHeight: 54 }]}>
-                    {calories.known
-                      ? `${calories.estimated ? '≈ ' : ''}${number(calories.value)}`
-                      : '—'}{' '}
-                    <Text style={ui.copy}>
-                      {daily ? `/ ${daily.caloriesKcal} kcal` : 'kcal'}
-                      {calories.known && calories.unknown ? ' · known subtotal' : ''}
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+                    <Text
+                      style={[ui.title, { fontSize: 48, lineHeight: 54, flexShrink: 1 }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
+                      {calories.known
+                        ? `${calories.estimated ? '≈ ' : ''}${number(calories.value)}`
+                        : '—'}
                     </Text>
-                  </Text>
-                  <View style={ui.row}>
+                    <Text
+                      style={[ui.copy, { flexShrink: 1 }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
+                      {daily ? `/ ${daily.caloriesKcal} kcal` : 'kcal'}
+                    </Text>
+                  </View>
+                  {calories.known > 0 && calories.unknown > 0 && (
+                    <Text style={ui.label}>Known subtotal</Text>
+                  )}
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
                     {nutrients.slice(1).map((n) => {
                       const t = foodTotal(diaryTotals, n);
+                      const goal =
+                        n === 'protein'
+                          ? daily?.proteinGrams
+                          : n === 'carbs'
+                            ? daily?.carbohydrateGrams
+                            : daily?.fatGrams;
                       return (
                         <View
                           key={n}
                           style={{
-                            gap: 6,
-                            minWidth: 75,
+                            gap: 4,
+                            minWidth: 0,
                             flex: 1,
                             borderTopWidth: 3,
                             paddingTop: 10,
@@ -908,13 +935,18 @@ function AccountNutritionScreen({
                           }}
                         >
                           <Text style={ui.label}>{labels[n]}</Text>
-                          <Text style={ui.section}>
-                            {t.known ? `${t.estimated ? '≈ ' : ''}${number(t.value)}` : '—'}
-                            {daily
-                              ? ` / ${n === 'protein' ? daily.proteinGrams : n === 'carbs' ? daily.carbohydrateGrams : daily.fatGrams}`
-                              : ''}{' '}
-                            g
+                          <Text style={ui.section} numberOfLines={1} adjustsFontSizeToFit>
+                            {t.known ? `${t.estimated ? '≈ ' : ''}${number(t.value)} g` : '—'}
                           </Text>
+                          {goal != null && (
+                            <Text
+                              style={[ui.copy, { fontSize: 14, lineHeight: 20 }]}
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                            >
+                              {`/ ${goal} g`}
+                            </Text>
+                          )}
                           {t.known > 0 && t.unknown > 0 && (
                             <Text style={ui.label}>Known subtotal</Text>
                           )}
@@ -1067,10 +1099,7 @@ function AccountNutritionScreen({
                   label="Add from saved meals & recipes"
                   secondary
                   disabled={busy || blocked || !!draft.pending}
-                  onPress={() => {
-                    setLibrarySource(null);
-                    setLibrary(true);
-                  }}
+                  onPress={() => setPicking(true)}
                 />
               )}
               <Action

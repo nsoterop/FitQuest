@@ -48,6 +48,50 @@ export async function verifyFoodLibraryDatabase(
     document: { ...libraryFromEntry(foodFixture()), kind: 'recipe', yield: 3 },
   });
   await t.test(
+    'logging selections is atomic, checks every recipe version and replays one receipt',
+    async () => {
+      const a = await account(),
+        other = await account();
+      const first = await library.command(a, create());
+      const second = await library.command(a, create());
+      const batch = {
+        kind: 'logBatch',
+        operationId: randomUUID(),
+        date: '2026-10-08',
+        timeZone: 'UTC',
+        confirmConsumed: true,
+        items: [
+          { libraryId: first.libraryId, expectedRevision: 1, servings: 0.5 },
+          { libraryId: second.libraryId, expectedRevision: 1, servings: 2 },
+        ],
+      } as const;
+      const cmd: LibraryCommand = { ...batch, items: [...batch.items] };
+      await assert.rejects(library.command(other, cmd), { code: 'library_changed' });
+      await assert.rejects(
+        library.command(a, {
+          ...cmd,
+          items: [cmd.items[0]!, { ...cmd.items[1]!, expectedRevision: 2 }],
+        }),
+        { code: 'library_changed' },
+      );
+      assert.equal((await food.read(a, cmd.date, 'UTC')).entries.length, 0);
+      const [one, two] = await Promise.all([library.command(a, cmd), library.command(a, cmd)]);
+      assert.deepEqual(one, two);
+      assert.deepEqual(await library.readOperation(a, cmd.operationId), one);
+      const state = await food.read(a, cmd.date, 'UTC');
+      assert.equal(state.entries.length, 2);
+      assert.equal(state.days[0]!.revision, 1);
+      assert.equal(state.entries.find((e) => e.id === one.entryId)?.document.servings, 0.5);
+      assert.equal(
+        state.entries.find((e) => e.document.recipe?.id === second.libraryId)?.document.servings,
+        2,
+      );
+      await assert.rejects(library.command(a, { ...cmd, items: [cmd.items[0]!] }), {
+        code: 'operation_conflict',
+      });
+    },
+  );
+  await t.test(
     'a recipe estimate can be saved only by its owner with unchanged ingredients, without logging food',
     async () => {
       const a = await account(),

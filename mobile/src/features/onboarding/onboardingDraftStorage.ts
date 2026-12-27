@@ -1,4 +1,8 @@
 import { libraryDrafts } from '../nutrition/foodLibraryDraft';
+import {
+  validLibraryCommand,
+  type LibraryBatch,
+} from '../../../../backend/src/shared/foodContract';
 import * as SecureStore from 'expo-secure-store';
 import { productDraftStorage } from '../account/productDraftStorage';
 import { foodDrafts } from '../nutrition/foodDraft';
@@ -12,6 +16,20 @@ const storage = productDraftStorage({
   deleteItemAsync: (k) => SecureStore.deleteItemAsync(k),
 });
 export const privateLibraryDrafts = libraryDrafts(storage);
+const mealKey = (id: string) => 'saved-meals.' + id;
+export const pendingMeals = {
+  async read(id: string): Promise<LibraryBatch | null> {
+    const raw = await storage.getItem(mealKey(id));
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!validLibraryCommand(value) || value.kind !== 'logBatch')
+      throw Error('Invalid saved meals');
+    return value;
+  },
+  write: (id: string, command: LibraryBatch) =>
+    storage.setItem(mealKey(id), JSON.stringify(command)),
+  clear: (id: string) => storage.removeItem(mealKey(id)),
+};
 export const privateFoodDrafts = foodDrafts(storage);
 const coachingKey = (userId: string) => `coaching.${userId}`;
 export type CoachingLocalDraft = { text: string; pending: string | null };
@@ -43,6 +61,7 @@ export const privateDrafts = {
     if (conversationId === undefined) {
       await privateFoodDrafts.clear(userId);
       await privateLibraryDrafts.clear(userId);
+      await pendingMeals.clear(userId);
       await privateCoachingDrafts.clear(userId);
     }
   },

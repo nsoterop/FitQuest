@@ -143,8 +143,6 @@ type Props = {
   onAccount?: () => void;
   onTab: (tab: MainTab) => void;
   onBack: () => void;
-  backLabel?: string;
-  onLogged?: () => void;
   date: string;
   sourceEntry: FoodEntry | null;
 };
@@ -155,8 +153,6 @@ export function FoodLibraryScreen({
   onAccount,
   onTab,
   onBack,
-  backLabel = 'Food diary',
-  onLogged,
   date,
   sourceEntry,
 }: Props) {
@@ -283,10 +279,6 @@ export function FoodLibraryScreen({
     setBlocked(false);
     setSelected(result.libraryId);
     setView('list');
-    if (kind === 'log' && onLogged) {
-      onLogged();
-      return;
-    }
     setNotice(
       kind === 'log'
         ? 'Added to your food diary.'
@@ -513,7 +505,7 @@ export function FoodLibraryScreen({
         if (view === 'list') onBack();
         else setView('list');
       }}
-      backLabel={view === 'list' ? backLabel : 'Library'}
+      backLabel={view === 'list' ? 'Food diary' : 'Library'}
       scrollKey={view}
       footer={<Tabs nutrition value="nutrition" onChange={onTab} />}
     >

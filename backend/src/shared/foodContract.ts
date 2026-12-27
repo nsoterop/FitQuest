@@ -330,7 +330,17 @@ export type LibraryDocument = {
 export type LibraryItem = { id: string; revision: number; document: LibraryDocument };
 export type LibraryState = { items: LibraryItem[] };
 export type LibraryReceipt = { id: string; libraryId: string; entryId: string | null };
+export type LibrarySelection = { libraryId: string; expectedRevision: number; servings: number };
+export type LibraryBatch = {
+  kind: 'logBatch';
+  operationId: string;
+  items: LibrarySelection[];
+  date: string;
+  timeZone: string;
+  confirmConsumed: true;
+};
 export type LibraryCommand = { operationId: string } & (
+  | LibraryBatch
   | { kind: 'saveEntry'; entryId: string; expectedRevision: number }
   | {
       kind: 'save';
@@ -389,6 +399,24 @@ export function validLibraryCommand(v: unknown): v is LibraryCommand {
   const c = v as LibraryCommand;
   if (!foodId(c.operationId)) return false;
   const rev = (r: unknown) => Number.isInteger(r) && Number(r) > 0;
+  if (c.kind === 'logBatch')
+    return (
+      exact(c, ['operationId', 'kind', 'items', 'date', 'timeZone', 'confirmConsumed']) &&
+      foodDate(c.date) &&
+      foodZone(c.timeZone) &&
+      c.confirmConsumed === true &&
+      Array.isArray(c.items) &&
+      c.items.length > 0 &&
+      c.items.length <= 200 &&
+      c.items.every(
+        (i) =>
+          exact(i, ['libraryId', 'expectedRevision', 'servings']) &&
+          foodId(i.libraryId) &&
+          rev(i.expectedRevision) &&
+          amount(i.servings),
+      ) &&
+      new Set(c.items.map((i) => i.libraryId.toLowerCase())).size === c.items.length
+    );
   if (c.kind === 'saveEntry')
     return (
       exact(c, ['operationId', 'kind', 'entryId', 'expectedRevision']) &&

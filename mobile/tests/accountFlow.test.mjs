@@ -4911,34 +4911,45 @@ async function mountFood(extra = {}) {
   });
   return screen;
 }
-test('Log a meal opens the AI composer and can log a saved meal on the selected date without AI', async (t) => {
+test('saved meal picker adds multiple portions together, preserves the date and returns to the diary', async (t) => {
   globalThis.__fitquestSecure.clear();
-  const item = {
-    id: '66666666-6666-4666-8666-666666666666',
-    revision: 1,
-    document: { ...libraryFromEntry(foodFixture()), name: 'Test lunch' },
-  };
+  const items = ['Test lunch', 'Test snack'].map((name, i) => ({
+    id: i ? '55555555-5555-4555-8555-555555555555' : '66666666-6666-4666-8666-666666666666',
+    revision: i + 1,
+    document: { ...libraryFromEntry(foodFixture()), name, defaultServings: 1 },
+  }));
   const posts = [];
+  const state = emptyFood();
+  let response;
   globalThis.fetch = async (url, options) => {
     const path = new URL(url).pathname;
-    if (options.method === 'GET')
-      return {
-        status: 200,
-        json: async () => (path.endsWith('/food-library') ? { items: [item] } : emptyFood()),
-      };
+    const reply = (result) => ({ status: 200, json: async () => structuredClone(result) });
+    if (options.method === 'GET') {
+      if (path.endsWith('/food-library')) return reply({ items });
+      if (path.endsWith('/operations/' + response?.id)) return reply(response);
+      return reply(state);
+    }
     const command = JSON.parse(options.body);
     posts.push(command);
     assert.ok(path.endsWith('/food-library/commands'));
-    return {
-      status: 200,
-      json: async () => ({
-        id: command.operationId,
-        libraryId: item.id,
-        entryId: '77777777-7777-4777-8777-777777777777',
-      }),
-    };
+    state.entries = command.items.map((i, index) => ({
+      id: items[index].id,
+      revision: 1,
+      document: {
+        ...foodFixture(),
+        name: items[index].document.name,
+        date: command.date,
+        servings: i.servings,
+      },
+      createdAt: '2026-10-03T12:00:00Z',
+      updatedAt: '2026-10-03T12:00:00Z',
+      deletedAt: null,
+      undoUntil: null,
+    }));
+    response = { id: command.operationId, libraryId: items[0].id, entryId: state.entries[0].id };
+    throw Error('Lost confirmation');
   };
-  const screen = await mountFood();
+  let screen = await mountFood();
   t.after(async () => act(async () => screen.unmount()));
   const tap = async (label) =>
     act(async () => {
@@ -4959,15 +4970,38 @@ test('Log a meal opens the AI composer and can log a saved meal on the selected 
   await tap('Back to meal');
   assert.equal(input(screen, 'What I ate').props.value, 'Unsent description');
   await tap('Add from saved meals & recipes');
-  await tap('Test lunch · v1');
-  await tap('Log this meal');
-  assert.equal(input(screen, 'Consumed date (YYYY-MM-DD)').props.value, '2026-10-03');
+  const controls = screen.root.findAllByType('Pressable').map((n) => n.props.accessibilityLabel);
+  assert.deepEqual(controls, ['Back to meal', 'Test lunch', 'Test snack', 'Add to diary']);
+  assert.equal(input(screen, 'Add to diary').props.disabled, true);
+  await tap('Test lunch');
+  await tap('Test snack');
+  await act(async () => input(screen, 'Servings for Test snack').props.onChangeText('0'));
+  assert.equal(input(screen, 'Add to diary').props.disabled, true);
+  await act(async () => input(screen, 'Servings for Test snack').props.onChangeText('0.5'));
   assert.equal(posts.length, 0);
-  await tap('Confirm eaten — add to diary');
+  await tap('Add to diary');
   assert.equal(posts.length, 1);
-  assert.equal(posts[0].kind, 'log');
+  assert.equal(posts[0].kind, 'logBatch');
   assert.equal(posts[0].date, '2026-10-03');
+  assert.deepEqual(
+    posts[0].items,
+    items.map((item, i) => ({
+      libraryId: item.id,
+      expectedRevision: item.revision,
+      servings: i ? 0.5 : 1,
+    })),
+  );
+  await act(async () => screen.unmount());
+  screen = await mountFood();
+  await tap('Change diary date');
+  await tap('2026-10-03');
+  await tap('Log a meal');
+  await tap('Add from saved meals & recipes');
+  await tap('Check saved meals');
+  assert.equal(posts.length, 1);
   assert.ok(input(screen, 'Log a meal'));
+  assert.ok(input(screen, 'Open Test lunch'));
+  assert.ok(input(screen, 'Open Test snack'));
   assert.equal((await privateFoodDrafts.read('alice')).message, 'Unsent description');
 });
 test('nutrition manual entry preserves unknowns, saves once and past-day trends update without completion writes', async (t) => {
@@ -6138,7 +6172,14 @@ test('nutrition compares consumed values only to the accepted dated version; unk
   const screen = await mountFood();
   t.after(async () => act(async () => screen.unmount()));
   assert(text(screen).includes('/ 2350 kcal'));
-  assert(renderedTrainingText(screen).includes('— / 140'));
+  assert.match(renderedTrainingText(screen), /Protein\s*—\s*\/ 140 g/);
+  for (const goal of ['/ 140 g', '/ 70 g', '/ 2350 kcal']) {
+    const targetLabel = screen.root
+      .findAllByType('Text')
+      .find((node) => node.props.children === goal);
+    assert.equal(targetLabel.props.numberOfLines, 1);
+    assert.equal(targetLabel.props.adjustsFontSizeToFit, true);
+  }
   assert(!text(screen).includes('accepted plan revision 3')); // Owner removed this verbose status line.
   assert(!text(screen).includes('0 / 2350'));
   targetMode = 'none';

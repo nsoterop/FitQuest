@@ -101,35 +101,57 @@ export function foodLibraryStore(pool: Pool) {
         }
         let libraryId: string,
           entryId: string | null = null;
-        const item: LibraryItem | undefined =
-          cmd.kind !== 'saveEntry' && cmd.libraryId
-            ? (
-                await c.query(
-                  'SELECT id,revision,document FROM fitquest.food_library WHERE user_id=$1 AND id=$2',
-                  [a.userId, cmd.libraryId],
-                )
-              ).rows[0]
-            : undefined;
-        if (
-          cmd.kind !== 'saveEntry' &&
-          cmd.libraryId &&
-          (!item || item.revision !== cmd.expectedRevision)
-        )
-          fail('library_changed');
-        if (cmd.kind === 'log') {
+        async function loadItems(selections: { libraryId: string; expectedRevision: number }[]) {
+          const { rows } = await c.query<LibraryItem>(
+            'SELECT id,revision,document FROM fitquest.food_library WHERE user_id=$1 AND id=ANY($2::uuid[])',
+            [a.userId, selections.map((i) => i.libraryId)],
+          );
+          return selections.map((selection) => {
+            const item = rows.find((row) => row.id === selection.libraryId.toLowerCase());
+            if (!item || item.revision !== selection.expectedRevision)
+              return fail('library_changed');
+            return item;
+          });
+        }
+        if (cmd.kind === 'log' || cmd.kind === 'logBatch') {
           if (cmd.date > foodToday(cmd.timeZone)) fail('future_food', 422);
-          libraryId = item!.id;
+          const selections = cmd.kind === 'log' ? [cmd] : cmd.items;
+          const items = await loadItems(selections);
+          // The existing operation receipt references the first entry. All entries and the receipt commit together.
+          libraryId = items[0]!.id;
           entryId = randomUUID();
-          const document = libraryFood(item!, cmd.servings, cmd.date, cmd.time, cmd.timeZone);
+          const documents = items.map((item, index) =>
+            libraryFood(
+              item,
+              selections[index]!.servings,
+              cmd.date,
+              cmd.kind === 'log' ? cmd.time : null,
+              cmd.timeZone,
+            ),
+          );
           await c.query(
-            'INSERT INTO fitquest.food_entries(user_id,id,revision,consumed_date,document) VALUES($1,$2,1,$3,$4)',
-            [a.userId, entryId, cmd.date, document],
+            `INSERT INTO fitquest.food_entries(user_id,id,revision,consumed_date,document)
+             SELECT $1,entry_id,1,$2,document FROM unnest($3::uuid[],$4::jsonb[]) AS entries(entry_id,document)`,
+            [
+              a.userId,
+              cmd.date,
+              items.map((_, i) => (i === 0 ? entryId : randomUUID())),
+              documents,
+            ],
           );
           await c.query(
             'INSERT INTO fitquest.food_days(user_id,date,revision,complete) VALUES($1,$2,1,false) ON CONFLICT(user_id,date) DO UPDATE SET revision=food_days.revision+1,complete=false',
             [a.userId, cmd.date],
           );
         } else {
+          const item =
+            cmd.kind === 'save' && cmd.libraryId
+              ? (
+                  await loadItems([
+                    { libraryId: cmd.libraryId, expectedRevision: cmd.expectedRevision! },
+                  ])
+                )[0]
+              : undefined;
           let document;
           if (cmd.kind === 'saveEntry') {
             const entry = (
