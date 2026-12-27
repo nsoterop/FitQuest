@@ -70,7 +70,7 @@ export function journalProjection(d: JournalDraft) {
       activeIncomplete[key] = raw;
     }
   if (
-    d.finishRequested &&
+    (d.finishRequested || (doc.outcome === 'finished' && Object.keys(d.fields).some(isRunField))) &&
     !Object.keys(activeIncomplete).length &&
     (!doc.run || !projectRun(doc.run, {}).unfinished)
   )
@@ -118,6 +118,7 @@ export function acknowledgeJournal(
     fields: newer ? current.fields : projection.retained,
     pending: null,
     dirty: newer || waiting,
+    editFields: newer || waiting ? current.editFields : undefined,
     finishRequested: newer || waiting ? current.finishRequested : false,
     savedAt: Date.now(),
   };

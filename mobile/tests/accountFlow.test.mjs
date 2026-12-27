@@ -6461,11 +6461,12 @@ test('finished workout corrections move sets or split a superset without reopeni
   const server = journalServer(j);
   let screen = await mountJournal(j);
   t.after(async () => act(async () => screen.unmount()));
+  await weightPress(screen, 'Edit log');
   await weightPress(screen, 'Options for A1. Dumbbell squat');
   await weightPress(screen, 'Swap exercise');
   await journalEdit(screen, 'Replacement exercise', 'Leg press');
   await weightPress(screen, 'Move existing entries');
-  await weightPress(screen, 'Save workout');
+  await weightPress(screen, 'Save changes');
   assert.equal(server.current.document.outcome, 'finished');
   assert.deepEqual(server.current.document.results[0], {
     ...j.document.results[0],
@@ -6474,6 +6475,7 @@ test('finished workout corrections move sets or split a superset without reopeni
   await act(async () => screen.unmount());
   screen = await mountJournal(j);
   assert.equal(input(screen, 'Leg press · set 1 · Weight (lb)').props.value, '45');
+  await weightPress(screen, 'Edit log');
   await weightPress(screen, 'Options for A2. Push-up');
   await weightPress(screen, 'Swap exercise');
   await journalEdit(screen, 'Replacement exercise', 'Incline push-up');
@@ -6585,11 +6587,14 @@ test('run-only journal uses Account distance units, keeps the date and stored ru
   assert.equal(server.current.document.performedAt, j.document.performedAt);
   assert.match(renderedTrainingText(screen), /3\.219 km · 21:00 · 6:31 \/km/);
   assert.match(renderedTrainingText(screen), /Target · 3\.219 km/);
-  await act(async () => {
-    press(screen, 'Reopen session');
-    await flush();
-    await flush();
-  });
+  await weightPress(screen, 'Edit log');
+  assert.equal(server.commands.length, 1);
+  await journalEdit(screen, 'Elapsed minutes', '22');
+  await weightPress(screen, 'Save changes');
+  assert.equal(server.current.document.run.elapsedSeconds, 1320);
+  assert.equal(server.current.document.run.recorded, true);
+  assert.equal(server.current.document.outcome, 'finished');
+  await weightPress(screen, 'Edit log');
   assert.match(renderedTrainingText(screen), /Target · 3\.219 km/);
   assert.equal(input(screen, 'Run distance in kilometers').props.value, '3.219');
 });
@@ -7178,6 +7183,58 @@ test('Finish retains recommended ranges until specific values or deliberate blan
   assert.equal(groups[1].confirmed, false);
   assert(groups[2].removed);
 });
+test('finished journal edits stay local until Save, and Cancel restores the whole log', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  const server = journalServer(j);
+  let screen = await mountJournal(j);
+  t.after(async () => act(async () => screen.unmount()));
+  await weightPress(screen, 'Finish session');
+  const saved = structuredClone(server.current.document);
+  const hidden = [
+    'Reopen session',
+    'Add activity',
+    'Add notes for Dumbbell squat',
+    'Options for Dumbbell squat',
+    'Add set for Dumbbell squat',
+    'Subtract set for Dumbbell squat',
+    'Save changes',
+    'Cancel',
+  ];
+  for (const accessibilityLabel of hidden)
+    assert.equal(screen.root.findAllByProps({ accessibilityLabel }).length, 0, accessibilityLabel);
+  await weightPress(screen, 'Edit log');
+  await journalEdit(screen, 'Dumbbell squat · set 1 · Weight (lb)', '50');
+  await weightPress(screen, 'Add set for Dumbbell squat');
+  await weightPress(screen, 'Add notes for Dumbbell squat');
+  await journalEdit(screen, 'Notes for Dumbbell squat', 'A correction');
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 1100));
+    for (const listener of globalThis.__fitquestAppStateListeners) listener('background');
+    for (const listener of globalThis.__fitquestAppStateListeners) listener('active');
+    await flush();
+  });
+  assert.equal(server.commands.length, 1);
+  assert.equal(input(screen, 'Dumbbell squat · set 1 · Weight (lb)').props.editable, true);
+  await act(async () => screen.unmount());
+  screen = await mountJournal(j);
+  assert.equal(input(screen, 'Dumbbell squat · set 1 · Weight (lb)').props.value, '50');
+  await weightPress(screen, 'Cancel');
+  assert.equal(server.commands.length, 1);
+  assert.deepEqual(server.current.document, saved);
+  assert.equal(input(screen, 'Dumbbell squat · set 1 · Weight (lb)').props.value, '40');
+  assert.doesNotMatch(renderedTrainingText(screen), /A correction/);
+  await weightPress(screen, 'Edit log');
+  await journalEdit(screen, 'Dumbbell squat · set 1 · Weight (lb)', '55');
+  await journalEdit(screen, 'Notes for your coach · Optional', 'Another correction');
+  await weightPress(screen, 'Save changes');
+  assert.equal(server.commands.length, 2);
+  assert.equal(server.current.document.results[0].groups[0].weight, 55);
+  assert.equal(server.current.document.results[0].groups.length, 3);
+  assert.equal(server.current.document.notes, 'Another correction');
+  assert.equal(server.current.document.outcome, 'finished');
+  assert.ok(input(screen, 'Edit log'));
+});
 test('editing a finished recorded set updates its actual values without a confirmation checkbox', async (t) => {
   globalThis.__fitquestSecure.clear();
   const j = journalFixture(),
@@ -7264,7 +7321,7 @@ test('clearing all values on a finished set removes its actual report without ro
   assert.equal(g.confirmed, false);
   assert.equal(input(screen, 'Dumbbell squat · set 1 · Reps').props.value, '');
 });
-test('reopening a finished old one-row log seeds recommendations only after the explicit reopen', async (t) => {
+test('editing a finished old one-row log keeps the actuals blank and preserves the outcome', async (t) => {
   globalThis.__fitquestSecure.clear();
   const j = journalFixture();
   j.document.version = 2;
@@ -7281,13 +7338,10 @@ test('reopening a finished old one-row log seeds recommendations only after the 
     0,
   );
   assert.equal(input(screen, 'Dumbbell squat · set 1 · Reps').props.value, '');
-  await act(async () => {
-    press(screen, 'Reopen session');
-    await flush();
-    await flush();
-  });
-  assert.equal(input(screen, 'Dumbbell squat · set 3 · Reps').props.value, '8');
-  assert.equal(server.current.document.outcome, 'in_progress');
+  await weightPress(screen, 'Edit log');
+  assert.equal(input(screen, 'Dumbbell squat · set 1 · Reps').props.value, '');
+  assert.equal(server.commands.length, 0);
+  assert.equal(server.current.document.outcome, 'finished');
   assert(server.current.document.results[0].groups.every((g) => !g.confirmed));
 });
 test('journal exercise notes expand on request, restore automatically and save with sets; info popup retains the full source', async (t) => {
@@ -9239,7 +9293,7 @@ test('nutrition memory belongs to the mounted account and late refreshes cannot 
   assert.match(text(screen), /Bob synthetic meal/);
 });
 
-test('Today and Week show confirmed completion per session and refresh after finishing or reopening a log', async (t) => {
+test('Today and Week show confirmed completion per session and refresh after finishing or editing a log', async (t) => {
   t.mock.timers.setTime(new Date('2026-10-05T16:00:00Z').getTime());
   globalThis.__fitquestSecure.clear();
   const { saved } = await batchDocumentState('accepted');
@@ -9353,12 +9407,10 @@ test('Today and Week show confirmed completion per session and refresh after fin
     await flush();
     await flush();
   });
-  await act(async () => {
-    press(screen, 'Reopen session');
-    await flush();
-    await flush();
-  });
-  assert.equal(j.document.outcome, 'in_progress');
+  await weightPress(screen, 'Edit log');
+  await journalEdit(screen, 'Notes for your coach · Optional', 'Correction');
+  await weightPress(screen, 'Save changes');
+  assert.equal(j.document.outcome, 'finished');
   await act(async () => {
     press(screen, 'Back');
     await flush();
@@ -9368,7 +9420,7 @@ test('Today and Week show confirmed completion per session and refresh after fin
     press(screen, 'Back to week');
     await flush();
   });
-  assert.equal(done('Session 1 on 2026-10-05'), false);
+  assert.equal(done('Session 1 on 2026-10-05'), true);
   assert(checks >= 3);
 });
 

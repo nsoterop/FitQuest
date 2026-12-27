@@ -84,16 +84,18 @@ export function JournalExercise({
                         : ''}
                       . Original values retained; add individual sets below for new work.
                     </Text>
-                    <Action
-                      label="Remove entry"
-                      accessibilityLabel={`Remove legacy group for ${r.name}`}
-                      compact
-                      secondary
-                      disabled={disabled}
-                      onPress={() =>
-                        onChange((row) => (row.groups.find((x) => x.id === g.id)!.removed = true))
-                      }
-                    />
+                    {!disabled && (
+                      <Action
+                        label="Remove entry"
+                        accessibilityLabel={`Remove legacy group for ${r.name}`}
+                        compact
+                        secondary
+                        disabled={disabled}
+                        onPress={() =>
+                          onChange((row) => (row.groups.find((x) => x.id === g.id)!.removed = true))
+                        }
+                      />
+                    )}
                   </View>
                 );
               return (
@@ -137,70 +139,76 @@ export function JournalExercise({
               );
             })}
           </SetTable>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              alignSelf: 'flex-start',
-              borderWidth: 1,
-              borderColor: '#B6C4F5',
-              borderRadius: 10,
-              backgroundColor: colors.actionWash,
-              overflow: 'hidden',
-            }}
-          >
-            <Text style={[ui.label, { paddingHorizontal: 14 }]}>Sets · {active.length}</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Add set for ${r.name}`}
-              accessibilityState={{ disabled: disabled || !canAdd }}
-              disabled={disabled || !canAdd}
-              onPress={() =>
-                onChange((row) => {
-                  const removed = row.groups.find((g) => g.removed && g.sets === 1);
-                  if (removed) removed.removed = false;
-                  else row.groups.push(emptySet(operationId, unit));
-                })
-              }
-              style={({ pressed }) => ({
-                minWidth: 48,
-                minHeight: 48,
+          {!disabled && (
+            <View
+              style={{
+                flexDirection: 'row',
                 alignItems: 'center',
-                justifyContent: 'center',
-                borderLeftWidth: 1,
+                alignSelf: 'flex-start',
+                borderWidth: 1,
                 borderColor: '#B6C4F5',
-                opacity: disabled || !canAdd || pressed ? 0.45 : 1,
-              })}
+                borderRadius: 10,
+                backgroundColor: colors.actionWash,
+                overflow: 'hidden',
+              }}
             >
-              <Text style={{ fontSize: 24, color: colors.action }}>+</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Subtract set for ${r.name}`}
-              accessibilityState={{ disabled: disabled || !active.some((g) => g.sets === 1) }}
-              disabled={disabled || !active.some((g) => g.sets === 1)}
-              onPress={() =>
-                onChange((row) => {
-                  const last = [...row.groups].reverse().find((g) => !g.removed && g.sets === 1);
-                  if (last) last.removed = true;
-                })
-              }
-              style={({ pressed }) => ({
-                minWidth: 48,
-                minHeight: 48,
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderLeftWidth: 1,
-                borderColor: '#B6C4F5',
-                opacity: disabled || !active.some((g) => g.sets === 1) || pressed ? 0.45 : 1,
-              })}
-            >
-              <Text style={{ fontSize: 24, color: colors.action }}>−</Text>
-            </Pressable>
-          </View>
+              <Text style={[ui.label, { paddingHorizontal: 14 }]}>Sets · {active.length}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Add set for ${r.name}`}
+                accessibilityState={{ disabled: disabled || !canAdd }}
+                disabled={disabled || !canAdd}
+                onPress={() =>
+                  onChange((row) => {
+                    const removed = row.groups.find((g) => g.removed && g.sets === 1);
+                    if (removed) removed.removed = false;
+                    else row.groups.push(emptySet(operationId, unit));
+                  })
+                }
+                style={({ pressed }) => ({
+                  minWidth: 48,
+                  minHeight: 48,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderLeftWidth: 1,
+                  borderColor: '#B6C4F5',
+                  opacity: disabled || !canAdd || pressed ? 0.45 : 1,
+                })}
+              >
+                <Text style={{ fontSize: 24, color: colors.action }}>+</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Subtract set for ${r.name}`}
+                accessibilityState={{ disabled: disabled || !active.some((g) => g.sets === 1) }}
+                disabled={disabled || !active.some((g) => g.sets === 1)}
+                onPress={() =>
+                  onChange((row) => {
+                    const last = [...row.groups].reverse().find((g) => !g.removed && g.sets === 1);
+                    if (last) last.removed = true;
+                  })
+                }
+                style={({ pressed }) => ({
+                  minWidth: 48,
+                  minHeight: 48,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderLeftWidth: 1,
+                  borderColor: '#B6C4F5',
+                  opacity: disabled || !active.some((g) => g.sets === 1) || pressed ? 0.45 : 1,
+                })}
+              >
+                <Text style={{ fontSize: 24, color: colors.action }}>−</Text>
+              </Pressable>
+            </View>
+          )}
         </>
       )}
-      {notesOpen || r.notes ? (
+      {disabled ? (
+        r.notes ? (
+          <Text style={ui.copy}>{r.notes}</Text>
+        ) : null
+      ) : notesOpen || r.notes ? (
         <JournalField
           label={`Notes for ${r.name}`}
           visibleLabel="Exercise notes · Optional"

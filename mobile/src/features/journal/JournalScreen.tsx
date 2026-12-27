@@ -70,6 +70,9 @@ const modeLabel = {
   reps: 'Reps only',
   completion: 'Completion only',
 };
+const savedSession = (draft: JournalDraft) =>
+  !!draft.journal && draft.journal.document.outcome !== 'in_progress' && !draft.finishRequested;
+
 export function JournalScreen(
   props: Access & {
     source?: JournalSource;
@@ -135,11 +138,18 @@ function JournalEditor({
     const version = ++persistVersion.current;
     await privateJournalDrafts.write(userId, d);
     if (live.current && version === persistVersion.current)
-      setNotice(d.pending || d.dirty ? 'Saved on device · Waiting to sync' : 'Saved');
+      setNotice(
+        d.dirty && !d.pending && savedSession(d)
+          ? 'Draft on this device · Save changes to update your log'
+          : d.pending || d.dirty
+            ? 'Saved on device · Waiting to sync'
+            : 'Saved',
+      );
   }
   function change(d: JournalDraft) {
     if (!live.current) return;
     const next = { ...d, dirty: true, savedAt: Date.now() };
+    if (savedSession(d) && !d.editFields) next.editFields = current.current?.fields ?? {};
     paint(next);
     setNotice('Saving on this device…');
     void persist(next).catch(() => {
@@ -172,7 +182,7 @@ function JournalEditor({
   }
   function runChange(field: RunField, value: string, inputUnit?: RunDistanceUnit) {
     const d = current.current;
-    if (d?.document?.outcome !== 'in_progress') return;
+    if (!d?.document || !editable) return;
     const run = { ...(d.document.run ?? { ...emptyRun, unit: distanceUnit }), recorded: false };
     const fields = { ...d.fields, ...runInputs(run, d.fields), [field]: value };
     if (field === 'run:distance' && inputUnit) run.unit = inputUnit;
@@ -180,7 +190,7 @@ function JournalEditor({
   }
   function clearRun() {
     const d = current.current;
-    if (d?.document?.outcome !== 'in_progress') return;
+    if (!d?.document || !editable) return;
     const fields = Object.fromEntries(Object.entries(d.fields).filter(([key]) => !isRunField(key)));
     change({ ...d, document: { ...d.document, run: null }, fields });
   }
@@ -270,14 +280,23 @@ function JournalEditor({
     };
   }, [userId, retry]);
   useEffect(() => {
-    if (!draft?.dirty || draft.pending || draft.conflicted || busy || latest || !editable) return;
+    if (
+      !draft?.dirty ||
+      savedSession(draft) ||
+      draft.pending ||
+      draft.conflicted ||
+      busy ||
+      latest ||
+      !editable
+    )
+      return;
     const timer = setTimeout(() => void save(), draft.finishRequested ? 0 : 1000);
     return () => clearTimeout(timer);
   }, [draft, busy, latest, editable]);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       const d = current.current;
-      if (!d) return;
+      if (!d || (savedSession(d) && !d.pending)) return;
       if (state === 'active') {
         if (d.pending) void transmit(d);
         else if (d.dirty && !latest && !d.conflicted) void save();
@@ -448,6 +467,10 @@ function JournalEditor({
       return;
     }
     const incomplete = Object.keys(projection.activeIncomplete).length > 0;
+    if (savedSession(d) && (incomplete || (doc.run && projectRun(doc.run, {}).unfinished))) {
+      setError('Complete or clear unfinished entries before saving changes.');
+      return;
+    }
     if (d.finishRequested && incomplete)
       doc.outcome = journal.document.outcome === 'finished' ? 'finished' : 'in_progress';
     if (JSON.stringify(doc) === JSON.stringify(d.baseline ?? journal.document)) {
@@ -469,15 +492,18 @@ function JournalEditor({
           document: doc,
           fields: projection.retained,
           dirty: false,
+          editFields: undefined,
           finishRequested: false,
         };
         paint(clean);
+        if (savedSession(clean)) setEditable(false);
         await persist(clean).catch(() =>
           setError('Could not save this device draft. Retry saving.'),
         );
       }
       return;
     }
+    setError('');
     const next = {
       ...d,
       pending: {
@@ -491,38 +517,64 @@ function JournalEditor({
     paint(next);
     await transmit(next);
   }
-  function requestOutcome(outcome: 'finished' | 'in_progress') {
+  async function cancelEdit() {
     const d = current.current;
-    if (!d?.document) return;
-    if (outcome === 'finished' && d.document.run && projectRun(d.document.run, d.fields).unfinished)
-      return;
-    const next =
-      outcome === 'finished'
-        ? finishVisibleSets(d, unitRef.current)
-        : {
-            ...d,
-            document: d.journal
-              ? editableJournal({ ...d.journal, document: { ...d.document, outcome } }, operationId)
-              : { ...d.document, outcome },
-          };
-    change({
-      ...next,
-      document: { ...next.document!, outcome },
-      finishRequested: outcome === 'finished',
-    });
-    if (outcome === 'in_progress') setEditable(true);
+    if (!d?.journal || lock.current || d.pending) return;
+    const journal = latest ?? d.journal;
+    const document = latest
+      ? editableJournal(journal, operationId)
+      : (d.baseline ?? editableJournal(journal, operationId));
+    const clean: JournalDraft = {
+      ...d,
+      journal,
+      document,
+      baseline: document,
+      fields: d.editFields ?? {},
+      editFields: undefined,
+      dirty: false,
+      conflicted: false,
+      savedAt: Date.now(),
+    };
+    lock.current = true;
+    setBusy(true);
+    try {
+      await persist(clean);
+      if (!live.current) return;
+      paint(clean);
+      setEditable(false);
+      setLatest(null);
+      setError('');
+      setNotice('');
+      setMenu(null);
+      setSwapping(null);
+      setAdding(false);
+      setAddingStrength(undefined);
+      setNewName('');
+      setRunOpen(false);
+    } catch {
+      setError('Could not discard this device draft. Try Cancel again.');
+    } finally {
+      lock.current = false;
+      if (live.current) setBusy(false);
+    }
+  }
+  function finishSession() {
+    const d = current.current;
+    if (!d?.document || (d.document.run && projectRun(d.document.run, d.fields).unfinished)) return;
+    change({ ...finishVisibleSets(d, unitRef.current), finishRequested: true });
     if (!lock.current) void save();
   }
   const doc = draft?.document,
     savedDoc = draft?.journal?.document,
-    blocked = !editable;
+    editingSaved = !!draft && savedSession(draft),
+    blocked = !editable || (editingSaved && (busy || !!draft?.pending));
   const hasRun =
     !!doc &&
     (runOpen ||
       !!doc.run ||
       isRunningActivity(doc.title) ||
       doc.results.some((r) => !r.removed && isRunningActivity(performedExercise(r))));
-  const showRunEditor = hasRun && (doc?.outcome === 'in_progress' || draft?.finishRequested);
+  const showRunEditor = hasRun && editable;
   const isRunRow = (r: JournalResult) =>
     hasRun &&
     r.mode === 'completion' &&
@@ -569,7 +621,7 @@ function JournalEditor({
   const [addingStrength, setAddingStrength] = useState<string>();
   function logSuperset(original: NonNullable<Journal['snapshot']['exercises'][number]>) {
     const next = current.current?.document;
-    if (!next || next.outcome !== 'in_progress') return;
+    if (!next || blocked) return;
     const components = strengthSuperset(original.name, original.prescription);
     if (!components.length) {
       setAddingStrength(original.id);
@@ -631,7 +683,6 @@ function JournalEditor({
       target.swap = { ...target.swap, name };
     }
     change({ ...d, document });
-    setEditable(true);
     setMenu(null);
     setSwapping(null);
   }
@@ -756,24 +807,26 @@ function JournalEditor({
             }
             description={sourceExercise?.logging?.description}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Options for ${actual}`}
-            accessibilityState={{ expanded: menu === r.id, disabled: blocked && !canSwap }}
-            disabled={blocked && !canSwap}
-            onPress={() => {
-              setSwapping(null);
-              setMenu(menu === r.id ? null : r.id);
-            }}
-            style={{
-              minHeight: 44,
-              minWidth: 44,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Icon name="ellipsis" />
-          </Pressable>
+          {editable && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Options for ${actual}`}
+              accessibilityState={{ expanded: menu === r.id, disabled: blocked }}
+              disabled={blocked}
+              onPress={() => {
+                setSwapping(null);
+                setMenu(menu === r.id ? null : r.id);
+              }}
+              style={{
+                minHeight: 44,
+                minWidth: 44,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Icon name="ellipsis" />
+            </Pressable>
+          )}
         </View>
         {r.swap ? (
           <Text style={ui.copy}>Swapped from {progressName(r.name)}</Text>
@@ -787,7 +840,7 @@ function JournalEditor({
           r.mode === 'completion' &&
           addingStrength !== r.id &&
           !r.removed &&
-          doc.outcome === 'in_progress' &&
+          editable &&
           (!components.length || remaining > 0) && (
             <Action
               label="Log individual exercises"
@@ -797,7 +850,7 @@ function JournalEditor({
               onPress={() => logSuperset(original)}
             />
           )}
-        {addingStrength === r.id && !r.removed && doc.outcome === 'in_progress' && (
+        {addingStrength === r.id && !r.removed && editable && (
           <>
             <JournalField
               label="Exercise name"
@@ -899,13 +952,15 @@ function JournalEditor({
         {r.removed ? (
           <>
             <Text style={ui.copy}>Removed from this log. Values retained.</Text>
-            <Action
-              label="Restore exercise"
-              accessibilityLabel={`Undo removal of ${actual}`}
-              secondary
-              disabled={blocked}
-              onPress={() => rowChange(r.id, (row) => (row.removed = false))}
-            />
+            {editable && (
+              <Action
+                label="Restore exercise"
+                accessibilityLabel={`Undo removal of ${actual}`}
+                secondary
+                disabled={blocked}
+                onPress={() => rowChange(r.id, (row) => (row.removed = false))}
+              />
+            )}
           </>
         ) : (
           <JournalExercise
@@ -923,7 +978,37 @@ function JournalEditor({
     );
   }
   return (
-    <Page onBack={onBack} backLabel="Back" scrollKey="journal-editor">
+    <Page
+      onBack={
+        editingSaved && editable
+          ? () => {
+              if (draft?.dirty || draft?.pending)
+                setError('Save changes or cancel your edits before leaving.');
+              else setEditable(false);
+            }
+          : onBack
+      }
+      backLabel="Back"
+      scrollKey="journal-editor"
+      footer={
+        editingSaved && editable && draft ? (
+          <View style={[ui.row, { padding: 12 }]}>
+            <Action
+              label="Cancel"
+              secondary
+              disabled={busy || !!draft.pending}
+              onPress={() => void cancelEdit()}
+            />
+            <Action
+              label="Save changes"
+              busy={busy}
+              disabled={blocked || !draft.dirty || !!latest || runUnfinished}
+              onPress={() => void save()}
+            />
+          </View>
+        ) : undefined
+      }
+    >
       <View style={ui.row}>
         <Text accessibilityRole="header" style={[ui.title, { flex: 1 }]}>
           {doc?.title ?? 'Opening workout…'}
@@ -944,6 +1029,7 @@ function JournalEditor({
         )}
       </View>
       {runOnly && runTargets}
+      {doc && !editable && <Action label="Edit log" secondary onPress={() => setEditable(true)} />}
       {!!error && <Notice error>{error}</Notice>}
       {error.includes('device') && draft && (
         <Action
@@ -1069,14 +1155,14 @@ function JournalEditor({
               run={doc.run ?? { ...emptyRun, unit: distanceUnit }}
               fields={draft.fields}
               stacked={stacked}
-              disabled={blocked || !distanceReady || doc.outcome !== 'in_progress'}
+              disabled={blocked || !distanceReady}
               onChange={runChange}
               preferredUnit={distanceUnit}
               showTitle={!runOnly}
               targets={!runOnly && runTargets}
               onClear={clearRun}
             />
-          ) : doc.outcome === 'in_progress' ? (
+          ) : editable ? (
             <Action label="Add run" secondary disabled={blocked} onPress={() => setRunOpen(true)} />
           ) : hasRun &&
             (plannedRunRows.length > 0 ||
@@ -1153,85 +1239,93 @@ function JournalEditor({
               onChange={(title) => documentChange({ title })}
             />
           )}
-          {adding ? (
+          {editable &&
+            (adding ? (
+              <>
+                <JournalField
+                  label="Activity name"
+                  value={newName}
+                  onChange={setNewName}
+                  disabled={blocked}
+                />
+                <Action
+                  label="Add named activity"
+                  secondary
+                  disabled={blocked || !newName.trim() || doc.results.length >= 96}
+                  onPress={() => {
+                    documentChange({
+                      ...doc,
+                      results: [
+                        ...doc.results,
+                        {
+                          id: operationId(),
+                          name: newName.trim(),
+                          mode: 'completion',
+                          groups: [emptySet(operationId, unit)],
+                          completed: null,
+                          removed: false,
+                          notes: '',
+                        },
+                      ],
+                    });
+                    setNewName('');
+                    setAdding(false);
+                  }}
+                />
+              </>
+            ) : (
+              <Action
+                label="Add activity"
+                secondary
+                disabled={blocked || doc.results.length >= 96}
+                onPress={() => setAdding(true)}
+              />
+            ))}
+          {editable ? (
             <>
               <JournalField
-                label="Activity name"
-                value={newName}
-                onChange={setNewName}
+                label="Notes for your coach · Optional"
+                value={doc.notes}
+                multiline
                 disabled={blocked}
+                onChange={(notes) => documentChange({ notes })}
               />
-              <Action
-                label="Add named activity"
-                secondary
-                disabled={blocked || !newName.trim() || doc.results.length >= 96}
-                onPress={() => {
-                  documentChange({
-                    ...doc,
-                    results: [
-                      ...doc.results,
-                      {
-                        id: operationId(),
-                        name: newName.trim(),
-                        mode: 'completion',
-                        groups: [emptySet(operationId, unit)],
-                        completed: null,
-                        removed: false,
-                        notes: '',
-                      },
-                    ],
-                  });
-                  setNewName('');
-                  setAdding(false);
-                }}
-              />
+              <Text style={ui.copy}>
+                Changes, substitutions, difficulty, pain or anything else. Saving notes makes no AI
+                request. With your explicit planning permission, future plans can share these notes,
+                including health feedback, with OpenAI.
+              </Text>
             </>
           ) : (
+            !!doc.notes && <Text style={ui.copy}>{doc.notes}</Text>
+          )}
+          {!editingSaved && (
             <Action
-              label="Add activity"
-              secondary
-              disabled={blocked || doc.results.length >= 96}
-              onPress={() => setAdding(true)}
+              label={draft.journal && draft.journal.revision > 1 ? 'Save changes' : 'Save workout'}
+              busy={busy}
+              disabled={!!draft.pending || !editable || !draft.dirty}
+              onPress={() => void save()}
             />
           )}
-          <JournalField
-            label="Notes for your coach · Optional"
-            value={doc.notes}
-            multiline
-            disabled={blocked}
-            onChange={(notes) => documentChange({ notes })}
-          />
-          <Text style={ui.copy}>
-            Changes, substitutions, difficulty, pain or anything else. Saving notes makes no AI
-            request. With your explicit planning permission, future plans can share these notes,
-            including health feedback, with OpenAI.
-          </Text>
-          <Action
-            label={draft.journal && draft.journal.revision > 1 ? 'Save changes' : 'Save workout'}
-            busy={busy}
-            disabled={!!draft.pending || !editable || !draft.dirty}
-            onPress={() => void save()}
-          />
-          {!runOnly && (
+          {!editingSaved && !runOnly && (
             <Text style={ui.copy}>
               Finish records the values shown. Clear or remove sets you didn’t do; enter one number
               for any range.
             </Text>
           )}
-          {!editable && <Action label="Edit log" secondary onPress={() => setEditable(true)} />}
           {!!notice && (
             <Text accessibilityLiveRegion="polite" style={ui.copy}>
               {notice}
             </Text>
           )}
-          <Action
-            label={doc.outcome === 'in_progress' ? 'Finish session' : 'Reopen session'}
-            secondary
-            disabled={doc.outcome === 'in_progress' && (!editable || runUnfinished)}
-            onPress={() =>
-              requestOutcome(doc.outcome === 'in_progress' ? 'finished' : 'in_progress')
-            }
-          />
+          {doc.outcome === 'in_progress' && (
+            <Action
+              label="Finish session"
+              secondary
+              disabled={!editable || runUnfinished}
+              onPress={finishSession}
+            />
+          )}
         </>
       )}
     </Page>

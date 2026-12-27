@@ -15,6 +15,7 @@ export type JournalDraft = {
   dirty: boolean;
   savedAt: number;
   baseline?: JournalDocument;
+  editFields?: Record<string, string>;
   finishRequested?: boolean;
   conflicted?: boolean;
 };
