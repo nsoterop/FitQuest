@@ -1,4 +1,8 @@
-import type { JournalDocument, JournalSnapshot } from '../../shared/journalContract.js';
+import {
+  performedExercise,
+  type JournalDocument,
+  type JournalSnapshot,
+} from '../../shared/journalContract.js';
 import { legacyExerciseLogging } from '../../shared/exerciseLogging.js';
 import {
   strengthSuperset,
@@ -48,11 +52,11 @@ export function progressWorkout(
             }));
     if (result.mode === 'completion' ? result.completed !== true : !sets.length) continue;
     results.push({
-      name: result.name,
+      name: performedExercise(result),
       mode: result.mode,
       sets,
       basis:
-        result.mode === 'weighted_reps'
+        result.mode === 'weighted_reps' && !result.swap
           ? (prescribedLoad(snapshot, result.id, result.name)?.basis ?? 'unspecified')
           : 'unspecified',
     });

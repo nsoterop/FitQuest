@@ -6,6 +6,7 @@ import { weightEntry, type WeightUnit } from '../account/weightUnits';
 import type {
   Journal,
   JournalDocument,
+  JournalResult,
   SetGroup,
 } from '../../../../backend/src/shared/journalContract';
 import type { JournalDraft } from './journalDraft';
@@ -30,7 +31,9 @@ export function journalWeightHeading(hint: ExerciseLogging) {
     unspecified: 'Weight',
   }[hint.load?.basis ?? 'unspecified'];
 }
-export function loggingFor(j: Journal, resultId: string): ExerciseLogging {
+export function loggingFor(j: Journal, resultId: string, row?: JournalResult): ExerciseLogging {
+  if ((row ?? j.document.results.find((r) => r.id === resultId))?.swap)
+    return prescriptionHints('', 'completion');
   const e = j.snapshot.exercises.find((e) => e.id === resultId);
   if (!e) {
     for (const parent of j.snapshot.exercises) {
@@ -109,7 +112,7 @@ export function editableJournal(j: Journal, id: () => string): JournalDocument {
       continue;
     }
     r.notes = '';
-    const hint = loggingFor(j, r.id);
+    const hint = loggingFor(j, r.id, r);
     const expanded: SetGroup[] = [];
     for (const [index, g] of r.groups.entries()) {
       const entered = g.weight !== null || g.sets !== null || g.reps !== null;
@@ -147,7 +150,7 @@ function seedRecommendedSets(j: Journal, d: JournalDocument, resultId: string, i
     r.groups[0]!.sets !== 1
   )
     return;
-  const hint = loggingFor(j, resultId);
+  const hint = loggingFor(j, resultId, r);
   const first = r.groups[0]!;
   if (
     (hint.setCount ?? 1) > 1 &&
@@ -184,7 +187,7 @@ export function finishVisibleSets(d: JournalDraft, unit?: WeightUnit): JournalDr
   document.outcome = 'finished';
   for (const r of document.results) {
     if (r.removed || r.mode === 'completion') continue;
-    const hint = loggingFor(d.journal, r.id);
+    const hint = loggingFor(d.journal, r.id, r);
     for (const g of r.groups) {
       if (g.removed || g.sets !== 1) continue;
       let valid = true,

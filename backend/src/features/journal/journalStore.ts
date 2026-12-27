@@ -396,8 +396,16 @@ export function journalStore(pool: Pool) {
             )
           )
             fail('journal_identity_changed', 422);
+          if (
+            document.results.some(
+              (row) => row.swap?.from && r.snapshot.exercises.some((e) => e.id === row.id),
+            )
+          )
+            fail('journal_identity_changed', 422);
           for (const prior of r.document.results) {
             const next = cmd.document.results.find((n) => n.id === prior.id)!;
+            if (prior.swap && (!next.swap || prior.swap.from !== next.swap.from))
+              fail('journal_client_update_required');
             if (prior.groups.some((g: { id: string }) => !next.groups.some((n) => n.id === g.id)))
               fail('journal_identity_changed', 422);
           }

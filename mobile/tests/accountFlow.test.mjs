@@ -6387,6 +6387,114 @@ async function journalEdit(screen, label, value) {
     await flush();
   });
 }
+test('swaps keep planned details in info and never seed the replacement with prescribed values', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  const server = journalServer(j);
+  const fetchJournal = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).endsWith('/progress')) return fetchJournal(url, options);
+    return {
+      status: 200,
+      json: async () => ({
+        truncated: false,
+        workouts: [
+          {
+            performedDate: foodDay,
+            performedAt: null,
+            title: 'Practice',
+            run: null,
+            results: [
+              {
+                name: 'Leg press',
+                mode: 'weighted_reps',
+                basis: 'unspecified',
+                sets: [{ sets: 1, reps: 10, weight: 90, unit: 'lb' }],
+              },
+            ],
+          },
+        ],
+      }),
+    };
+  };
+  const screen = await mountJournal(j);
+  t.after(async () => act(async () => screen.unmount()));
+  await weightPress(screen, 'Options for Dumbbell squat');
+  await weightPress(screen, 'Swap exercise');
+  await weightPress(screen, 'Leg press');
+  await weightPress(screen, 'Use replacement');
+  assert.match(renderedTrainingText(screen), /Swapped from Dumbbell squat/);
+  assert.match(await exerciseInfoText(screen, 'Leg press'), /3 × 8 at 40 lb/);
+  assert.equal(input(screen, 'Leg press · set 1 · Weight (lb)').props.value, '');
+  assert.equal(input(screen, 'Leg press · set 1 · Reps').props.value, '');
+  await journalEdit(screen, 'Leg press · set 1 · Weight (lb)', '100');
+  await journalEdit(screen, 'Leg press · set 1 · Reps', '9');
+  await weightPress(screen, 'Finish session');
+  const result = server.current.document.results[0];
+  assert.equal(result.name, 'Dumbbell squat');
+  assert.deepEqual(result.swap, { name: 'Leg press' });
+  assert.deepEqual(
+    result.groups.map((g) => [g.weight, g.reps, g.confirmed]),
+    [
+      [100, 9, true],
+      [null, null, false],
+      [null, null, false],
+    ],
+  );
+  assert.deepEqual(server.current.snapshot, j.snapshot);
+});
+test('finished workout corrections move sets or split a superset without reopening or losing notes', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  j.document.version = 2;
+  j.document.outcome = 'finished';
+  for (const [i, row] of j.document.results.entries()) {
+    row.notes = i === 0 ? 'Used the machine' : '';
+    Object.assign(row.groups[0], {
+      sets: 1,
+      confirmed: i < 2,
+      reps: i < 2 ? 10 : null,
+      weight: i === 0 ? 45 : null,
+    });
+    if (i < 2) j.snapshot.exercises[i].name = row.name = 'A' + (i + 1) + '. ' + row.name;
+  }
+  const server = journalServer(j);
+  let screen = await mountJournal(j);
+  t.after(async () => act(async () => screen.unmount()));
+  await weightPress(screen, 'Options for A1. Dumbbell squat');
+  await weightPress(screen, 'Swap exercise');
+  await journalEdit(screen, 'Replacement exercise', 'Leg press');
+  await weightPress(screen, 'Move existing entries');
+  await weightPress(screen, 'Save workout');
+  assert.equal(server.current.document.outcome, 'finished');
+  assert.deepEqual(server.current.document.results[0], {
+    ...j.document.results[0],
+    swap: { name: 'Leg press' },
+  });
+  await act(async () => screen.unmount());
+  screen = await mountJournal(j);
+  assert.equal(input(screen, 'Leg press · set 1 · Weight (lb)').props.value, '45');
+  await weightPress(screen, 'Options for A2. Push-up');
+  await weightPress(screen, 'Swap exercise');
+  await journalEdit(screen, 'Replacement exercise', 'Incline push-up');
+  await weightPress(screen, 'Keep entries and start new');
+  assert.equal(input(screen, 'Incline push-up · set 1 · Reps').props.value, '');
+  await journalEdit(screen, 'Incline push-up · set 1 · Reps', '6');
+  await weightPress(screen, 'Save changes');
+  assert.equal(server.current.document.outcome, 'finished');
+  assert.deepEqual(server.current.document.results[1], j.document.results[1]);
+  const split = server.current.document.results[2];
+  assert.deepEqual(split.swap, { name: 'Incline push-up', from: j.document.results[1].id });
+  assert.equal(split.groups[0].reps, 6);
+  assert.equal(split.groups[0].confirmed, true);
+  await act(async () => screen.unmount());
+  screen = await mountJournal(j);
+  const card = screen.root.findByProps({ testID: 'Superset card' });
+  assert.equal(input({ root: card }, 'Incline push-up · set 1 · Reps').props.value, '6');
+  assert.equal(input({ root: card }, 'A2. Push-up · set 1 · Reps').props.value, '10');
+  assert.equal(input({ root: card }, 'Leg press · set 1 · Weight (lb)').props.value, '45');
+  assert.deepEqual(server.current.snapshot, j.snapshot);
+});
 test('run-only journal uses Account distance units, keeps the date and stored run stable, and drops redundant completion', async (t) => {
   globalThis.__fitquestSecure.clear();
   const { DistanceUnitsProvider, DistanceUnitSetting } =

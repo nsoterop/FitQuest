@@ -9,7 +9,7 @@ import type { PlanningInput } from '../planning/planningDomain.js';
 import type { JournalDocument, JournalSnapshot } from '../../shared/journalContract.js';
 import { presentationPrefix } from '../../shared/workoutProgress.js';
 import { exerciseKey, prescribedLoad } from '../journal/progressProjection.js';
-import { isRunCompletion, resultLogged } from '../../shared/journalContract.js';
+import { isRunCompletion, resultLogged, performedExercise } from '../../shared/journalContract.js';
 type ProgressJournalRow = {
   id: string;
   revision: number;
@@ -75,7 +75,8 @@ function projectJournalRecord(r: ProgressJournalRow) {
       results: d.results
         .filter((x) => !x.removed)
         .map((x) => ({
-          name: x.name,
+          name: performedExercise(x),
+          ...(x.swap ? { swappedFrom: x.name } : {}),
           mode: x.mode,
           completed: x.mode === 'completion' ? x.completed : null,
           ...(d.version === 2
@@ -92,7 +93,7 @@ function projectJournalRecord(r: ProgressJournalRow) {
               }
             : {}),
           ...(x.mode === 'weighted_reps'
-            ? { prescribedLoad: prescribedLoad(s, x.id, x.name) }
+            ? { prescribedLoad: x.swap ? null : prescribedLoad(s, x.id, x.name) }
             : {}),
           groups:
             x.mode === 'completion'
@@ -151,14 +152,14 @@ export async function captureProgress(
           d.sessions.flatMap((s) => ('exercises' in s ? s.exercises : []).map((e) => e.exercise)),
         ),
         ...recent.flatMap((r) =>
-          (r.document as JournalDocument).results.filter((x) => !x.removed).map((x) => x.name),
+          (r.document as JournalDocument).results.filter((x) => !x.removed).map(performedExercise),
         ),
       ].map(exerciseKey),
     ),
   ].slice(0, 512);
   const older = (
     await c.query<ProgressJournalRow>(
-      `SELECT id,revision,document,snapshot FROM fitquest.workout_journals WHERE user_id=$1 AND document->>'performedDate'>=$2 AND document->>'performedDate'<$3 AND EXISTS(SELECT 1 FROM jsonb_array_elements(document->'results') r WHERE regexp_replace(lower(trim(regexp_replace(r->>'name','[[:space:]]+',' ','g'))),$5,'')=ANY($4::text[]) AND r->>'removed'='false') ORDER BY document->>'performedDate' DESC,created_at DESC,id LIMIT 17`,
+      `SELECT id,revision,document,snapshot FROM fitquest.workout_journals WHERE user_id=$1 AND document->>'performedDate'>=$2 AND document->>'performedDate'<$3 AND EXISTS(SELECT 1 FROM jsonb_array_elements(document->'results') r WHERE regexp_replace(lower(trim(regexp_replace(coalesce(r->'swap'->>'name',r->>'name'),'[[:space:]]+',' ','g'))),$5,'')=ANY($4::text[]) AND r->>'removed'='false') ORDER BY document->>'performedDate' DESC,created_at DESC,id LIMIT 17`,
       [userId, shiftDate(endingDates[0]!, -56), endingDates[0], names, presentationPrefix],
     )
   ).rows;

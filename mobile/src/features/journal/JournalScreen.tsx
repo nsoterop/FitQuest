@@ -21,6 +21,7 @@ import { operationId } from '../onboarding/onboardingApi';
 import {
   journalToday,
   loggingModes,
+  performedExercise,
   type Journal,
   type JournalCommand,
   type JournalDocument,
@@ -34,6 +35,8 @@ import { privateJournalDrafts } from './journalStorage';
 import type { JournalDraft } from './journalDraft';
 import { journalRequest, JournalError } from './journalApi';
 import { JournalExercise } from './JournalExercise';
+import { ExerciseSwap } from './ExerciseSwap';
+import { progressName } from '../../../../backend/src/shared/workoutProgress';
 import {
   editableJournal,
   loggingFor,
@@ -110,6 +113,7 @@ function JournalEditor({
     [retry, setRetry] = useState(0),
     [editable, setEditable] = useState(true),
     [menu, setMenu] = useState<string | null>(null),
+    [swapping, setSwapping] = useState<string | null>(null),
     [latest, setLatest] = useState<Journal | null>(null),
     [newName, setNewName] = useState(''),
     [adding, setAdding] = useState(false),
@@ -517,12 +521,13 @@ function JournalEditor({
     (runOpen ||
       !!doc.run ||
       isRunningActivity(doc.title) ||
-      doc.results.some((r) => !r.removed && isRunningActivity(r.name)));
+      doc.results.some((r) => !r.removed && isRunningActivity(performedExercise(r))));
   const showRunEditor = hasRun && (doc?.outcome === 'in_progress' || draft?.finishRequested);
   const isRunRow = (r: JournalResult) =>
     hasRun &&
     r.mode === 'completion' &&
     !r.removed &&
+    !r.swap &&
     isRunCompletion(r.name) &&
     !!draft?.journal?.snapshot.exercises.some((row) => row.id === r.id) &&
     !r.groups.some((g) => g.reps !== null || g.weight !== null || g.confirmed) &&
@@ -603,6 +608,33 @@ function JournalEditor({
     fn(next.results.find((r) => r.id === id)!);
     documentChange(next);
   }
+  function swapExercise(row: JournalResult, name: string, split: boolean) {
+    const d = current.current;
+    if (!d?.document || d.pending || d.conflicted || d.finishRequested || lock.current) return;
+    const document = structuredClone(d.document);
+    const index = document.results.findIndex((r) => r.id === row.id);
+    const target = document.results[index];
+    if (!target || target.removed) return;
+    if (split) {
+      if (document.results.length >= 96) return;
+      document.results.splice(index + 1, 0, {
+        id: operationId(),
+        name: target.name,
+        swap: { name, from: target.swap?.from ?? target.id },
+        mode: target.mode,
+        groups: [emptySet(operationId, unit)],
+        notes: '',
+        removed: false,
+        completed: null,
+      });
+    } else {
+      target.swap = { ...target.swap, name };
+    }
+    change({ ...d, document });
+    setEditable(true);
+    setMenu(null);
+    setSwapping(null);
+  }
   function reapply() {
     if (!draft?.document || !latest) return;
     const document = structuredClone(draft.document);
@@ -625,8 +657,10 @@ function JournalEditor({
     for (const r of prepared.results) {
       const mine = document.results.find((x) => x.id === r.id);
       if (!mine) document.results.push(r);
-      else
+      else {
+        if (r.swap && !mine.swap) mine.swap = r.swap;
         for (const g of r.groups) if (!mine.groups.some((x) => x.id === g.id)) mine.groups.push(g);
+      }
     }
     const next = {
       ...draft,
@@ -645,7 +679,7 @@ function JournalEditor({
     void persist(next).catch(() => setError('Could not save this device draft. Retry saving.'));
   }
   const snapshotRows = new Map(journal?.snapshot.exercises.map((row) => [row.id, row]));
-  const exerciseResults = doc?.results.filter((row) => !isRunRow(row)) ?? [];
+  const exerciseResults = doc?.results.filter((row) => !isRunRow(row) && !row.swap?.from) ?? [];
   const supersetMembers = new Map<string, JournalResult[]>();
   const supersetParent = new Map<string, string>();
   for (const parent of exerciseResults) {
@@ -677,7 +711,24 @@ function JournalEditor({
       (_, i) => !doc.results.some((row) => row.id === supersetResultId(r.id, i)),
     ).length;
     const members = supersetMembers.get(r.id) ?? [];
-    const sourceExercise = original ?? snapshotRows.get(supersetParent.get(r.id) ?? '');
+    const rootId = r.swap?.from ?? r.id;
+    const sourceExercise =
+      snapshotRows.get(rootId) ?? snapshotRows.get(supersetParent.get(rootId) ?? '');
+    const actual = performedExercise(r);
+    const performed = r.swap ? { ...r, name: actual } : r;
+    const canSwap =
+      !r.removed &&
+      !superset &&
+      !busy &&
+      !draft.pending &&
+      !draft.conflicted &&
+      !draft.finishRequested;
+    const hasEntries =
+      r.completed !== null ||
+      r.groups.some((g) => g.confirmed || g.reps !== null || g.weight !== null || g.sets !== 1) ||
+      Object.entries(draft.fields).some(([key, raw]) => key.startsWith(r.id + ':') && raw.trim());
+    const replacementLabel =
+      r.swap && label && !r.swap.from ? label.replace(/· .+$/, () => '· ' + actual) : actual;
     return (
       <View
         key={r.id}
@@ -690,21 +741,30 @@ function JournalEditor({
       >
         <View style={ui.row}>
           <Text accessibilityRole="header" style={[ui.section, { flex: 1 }]}>
-            {exerciseDisplayName(label ?? r.name)}
+            {exerciseDisplayName(r.swap ? replacementLabel : (label ?? r.name))}
           </Text>
           <ExerciseInfo
-            name={r.name}
+            name={actual}
             prescription={
-              sourceExercise?.prescription ?? 'No prescription was saved for this added activity.'
+              sourceExercise && r.swap
+                ? 'Original prescription · ' +
+                  sourceExercise.name +
+                  '\n' +
+                  sourceExercise.prescription
+                : (sourceExercise?.prescription ??
+                  'No prescription was saved for this added activity.')
             }
             description={sourceExercise?.logging?.description}
           />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Options for ${r.name}`}
-            accessibilityState={{ expanded: menu === r.id, disabled: blocked }}
-            disabled={blocked}
-            onPress={() => setMenu(menu === r.id ? null : r.id)}
+            accessibilityLabel={`Options for ${actual}`}
+            accessibilityState={{ expanded: menu === r.id, disabled: blocked && !canSwap }}
+            disabled={blocked && !canSwap}
+            onPress={() => {
+              setSwapping(null);
+              setMenu(menu === r.id ? null : r.id);
+            }}
             style={{
               minHeight: 44,
               minWidth: 44,
@@ -715,10 +775,14 @@ function JournalEditor({
             <Icon name="ellipsis" />
           </Pressable>
         </View>
-        <ExercisePrescription
-          prescription={original?.prescription}
-          hint={loggingFor(draft.journal!, r.id)}
-        />
+        {r.swap ? (
+          <Text style={ui.copy}>Swapped from {progressName(r.name)}</Text>
+        ) : (
+          <ExercisePrescription
+            prescription={original?.prescription}
+            hint={loggingFor(draft.journal!, r.id, r)}
+          />
+        )}
         {superset &&
           r.mode === 'completion' &&
           addingStrength !== r.id &&
@@ -788,14 +852,31 @@ function JournalEditor({
             />
           </>
         )}
-        {menu === r.id && (
+        {menu === r.id && canSwap && swapping !== r.id && (
+          <Action label="Swap exercise" secondary onPress={() => setSwapping(r.id)} />
+        )}
+        {menu === r.id && swapping === r.id && canSwap && (
+          <ExerciseSwap
+            row={r}
+            hasEntries={hasEntries}
+            canSplit={doc.results.length < 96}
+            accessToken={accessToken}
+            onSessionEnded={onSessionEnded}
+            onSwap={(name, split) => swapExercise(r, name, split)}
+            onCancel={() => {
+              setSwapping(null);
+              setMenu(null);
+            }}
+          />
+        )}
+        {menu === r.id && swapping !== r.id && !blocked && (
           <>
             <Text style={ui.label}>Change input type · entered values are retained</Text>
             {loggingModes.map((mode) => (
               <Action
                 key={mode}
                 label={modeLabel[mode]}
-                accessibilityLabel={`${r.name}: ${modeLabel[mode]}`}
+                accessibilityLabel={`${actual}: ${modeLabel[mode]}`}
                 secondary
                 disabled={blocked}
                 onPress={() => {
@@ -807,7 +888,7 @@ function JournalEditor({
             <Action
               label={r.removed ? 'Restore exercise' : 'Remove exercise'}
               accessibilityLabel={
-                r.removed ? `Restore ${r.name}` : `Remove ${r.name} from this log`
+                r.removed ? `Restore ${actual}` : `Remove ${actual} from this log`
               }
               secondary
               disabled={blocked}
@@ -820,7 +901,7 @@ function JournalEditor({
             <Text style={ui.copy}>Removed from this log. Values retained.</Text>
             <Action
               label="Restore exercise"
-              accessibilityLabel={`Undo removal of ${r.name}`}
+              accessibilityLabel={`Undo removal of ${actual}`}
               secondary
               disabled={blocked}
               onPress={() => rowChange(r.id, (row) => (row.removed = false))}
@@ -828,9 +909,9 @@ function JournalEditor({
           </>
         ) : (
           <JournalExercise
-            result={r}
+            result={performed}
             showCompletion={!members.some((row) => !row.removed)}
-            hint={loggingFor(draft.journal!, r.id)}
+            hint={loggingFor(draft.journal!, r.id, r)}
             fields={draft.fields}
             showRecommendations={doc.outcome === 'in_progress' || !!draft.finishRequested}
             disabled={blocked}
@@ -897,7 +978,7 @@ function JournalEditor({
           </Notice>
           {latest.document.results.map((r) => (
             <Text key={r.id} style={ui.copy}>
-              {r.name}:{' '}
+              {performedExercise(r)}:{' '}
               {r.mode === 'completion'
                 ? r.completed === null
                   ? 'Not logged'
@@ -1028,26 +1109,35 @@ function JournalEditor({
               </View>
             ))}
           {exerciseBlocks.map((block) => {
+            const renderWithSplits = (row: JournalResult, label?: string, last = true) => {
+              const splits = doc.results.filter((r) => r.swap?.from === row.id);
+              return (
+                <View key={row.id}>
+                  {renderExercise(row, doc, draft, label, last && !splits.length)}
+                  {splits.map((split, i) =>
+                    renderExercise(split, doc, draft, undefined, last && i === splits.length - 1),
+                  )}
+                </View>
+              );
+            };
             const first = block.rows[0]!.row;
             if (block.title) {
               return (
                 <SupersetCard key={first.id} title={block.title}>
                   {block.rows.map(({ row, label }, i) =>
-                    renderExercise(row, doc, draft, label, i === block.rows.length - 1),
+                    renderWithSplits(row, label, i === block.rows.length - 1),
                   )}
                 </SupersetCard>
               );
             }
             const members = supersetMembers.get(first.id);
-            if (!members) return renderExercise(first, doc, draft);
+            if (!members) return renderWithSplits(first);
             return (
               <SupersetCard key={first.id} title={first.name} heading={false}>
                 {renderExercise(first, doc, draft, undefined, !members.length)}
                 {members.map((row, i) =>
-                  renderExercise(
+                  renderWithSplits(
                     row,
-                    doc,
-                    draft,
                     row.name.replace(/^Superset \d+ · /i, ''),
                     i === members.length - 1,
                   ),

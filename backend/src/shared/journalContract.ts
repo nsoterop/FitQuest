@@ -25,7 +25,10 @@ export type JournalResult = {
   completed: boolean | null;
   removed: boolean;
   notes?: string;
+  // The planned identity stays intact. A split has its own sets and links to the original row.
+  swap?: { name: string; from?: string };
 };
+export const performedExercise = (r: JournalResult) => r.swap?.name ?? r.name;
 export type RunDistanceUnit = 'mi' | 'km';
 export type RunSummary = {
   distance: number | null;
@@ -269,8 +272,19 @@ export function validJournalDocument(v: unknown): v is JournalDocument {
           'completed',
           'removed',
           ...(d.version === 2 ? ['notes'] : []),
+          ...(r && Object.hasOwn(r, 'swap') ? ['swap'] : []),
         ]) &&
         (d.version === 1 || text(r.notes, 2000, true)) &&
+        (!Object.hasOwn(r, 'swap') ||
+          (d.version === 2 &&
+            !!r.swap &&
+            journalKeys(r.swap, Object.hasOwn(r.swap, 'from') ? ['name', 'from'] : ['name']) &&
+            text(r.swap.name, 160) &&
+            (!Object.hasOwn(r.swap, 'from') ||
+              (foodId(r.swap.from) &&
+                d.results.some(
+                  (root) => root?.id === r.swap!.from && !root.swap?.from && root.name === r.name,
+                ))))) &&
         foodId(r.id) &&
         text(r.name, 160) &&
         loggingModes.includes(r.mode) &&
@@ -364,7 +378,8 @@ export const journalHasWork = (d: JournalDocument) =>
   d.results.some(
     (r) =>
       !r.removed &&
-      (!!r.notes?.trim() ||
+      (!!r.swap ||
+        !!r.notes?.trim() ||
         r.completed !== null ||
         r.groups.some(
           (g) =>

@@ -259,6 +259,21 @@ export async function verifyProgressDatabase(
           })),
         },
       });
+      const saved = await journal.read(f.a, workout.id);
+      const original = saved.document.results.find((r) => r.name.endsWith('press'))!;
+      const replacement = {
+        ...original,
+        id: randomUUID(),
+        swap: { name: 'Machine chest press', from: original.id },
+        groups: [{ ...original.groups[0]!, id: randomUUID(), weight: 35 }],
+      };
+      await journal.command(f.a, {
+        kind: 'save',
+        operationId: randomUUID(),
+        journalId: saved.id,
+        expectedRevision: saved.revision,
+        document: { ...saved.document, results: [...saved.document.results, replacement] },
+      });
       const request = { operationId: randomUUID(), changes: '' };
       await assert.rejects(store.ensureNextWeek(f.a, request), {
         code: 'history_consent_required',
@@ -294,6 +309,12 @@ export async function verifyProgressDatabase(
       );
       assert.deepEqual(press.prescribedLoad, { min: 10, max: 10, unit: 'lb', basis: 'per_hand' });
       assert.deepEqual(press.groups, [{ sets: 1, reps: 8, weight: 12, unit: 'lb' }]);
+      const substituted = superset.results.find(
+        (result: { name: string }) => result.name === 'Machine chest press',
+      );
+      assert.equal(substituted.swappedFrom, original.name);
+      assert.equal(substituted.prescribedLoad, null);
+      assert.deepEqual(substituted.groups, [{ sets: 1, reps: 8, weight: 35, unit: 'lb' }]);
       const interval = superset.results.find(
         (result: { name: string }) => result.name === 'Run / walk intervals',
       );

@@ -78,6 +78,79 @@ export async function verifyJournalDatabase(
     };
     return { a, plan, document, history, cmd };
   }
+  await t.test('past exercise swaps preserve the snapshot and reject stale clients', async (t) => {
+    const { a, cmd } = await fresh();
+    const receipt = await store.command(a, cmd);
+    const original = await store.read(a, receipt.journalId);
+    const results = original.document.results.map((r) => ({
+      ...r,
+      notes: '',
+      groups: r.groups.map((g) => ({ ...g, sets: 1, confirmed: false })),
+    }));
+    const row = results.find((r) => r.mode === 'weighted_reps')!;
+    Object.assign(row.groups[0]!, { reps: 8, weight: 45, confirmed: true });
+    const document = {
+      ...original.document,
+      version: 2 as const,
+      outcome: 'finished' as const,
+      results,
+    };
+    const save = {
+      operationId: randomUUID(),
+      kind: 'save' as const,
+      journalId: original.id,
+      expectedRevision: original.revision,
+      document,
+    };
+    const finished = await store.command(a, save);
+    const corrected = structuredClone(document);
+    corrected.results.find((r) => r.id === row.id)!.swap = { name: 'Leg press' };
+    const swap = {
+      ...save,
+      operationId: randomUUID(),
+      expectedRevision: finished.revision,
+      document: corrected,
+    };
+    const app = buildApp(false, { verifyAccount: async () => a, journal: store });
+    t.after(() => app.close());
+    const headers = {
+      authorization: 'Bearer synthetic',
+      'x-fitquest-logging': '2',
+      'x-fitquest-run': '1',
+      'x-fitquest-workout-date': '1',
+    };
+    const modern = { ...headers, 'x-fitquest-swap': '1' };
+    const send = (headers: Record<string, string>, payload: JournalCommand) =>
+      app.inject({ url: '/workout-journal/commands', method: 'POST', headers, payload });
+    assert.equal((await send(headers, swap)).statusCode, 409);
+    const saved = await send(modern, swap);
+    assert.equal(saved.statusCode, 200);
+    assert.deepEqual((await send(modern, swap)).json(), saved.json());
+    const url = '/workout-journal/' + original.id;
+    assert.equal((await app.inject({ url, headers })).statusCode, 409);
+    const current = (await app.inject({ url, headers: modern })).json();
+    assert.deepEqual(current.snapshot, original.snapshot);
+    assert.deepEqual(current.document, corrected);
+    assert.equal(
+      (
+        await send(headers, {
+          ...save,
+          operationId: randomUUID(),
+          expectedRevision: current.revision,
+        })
+      ).statusCode,
+      409,
+    );
+    const progress = (await store.progress(a)).workouts[0]!;
+    assert.deepEqual(progress.results, [
+      {
+        name: 'Leg press',
+        mode: 'weighted_reps',
+        basis: 'unspecified',
+        sets: [{ sets: 1, reps: 8, weight: 45, unit: 'lb' }],
+      },
+    ]);
+  });
   await t.test(
     'UTC workout instants round-trip privately; old clients preserve them and manual days stay fixed',
     async (t) => {
