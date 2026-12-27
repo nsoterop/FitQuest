@@ -7838,6 +7838,7 @@ test('Progress suggests plan activities, charts recorded results and keeps accou
       prescription: '3 × 8 at 20 lb per hand',
     },
     { exercise: 'Front plank', loggingMode: 'completion', prescription: '3 × 30 sec' },
+    { exercise: 'Cable row', loggingMode: 'weighted_reps', prescription: '3 × 8' },
   ];
   Object.assign(p, {
     schemaVersion: 'document-week-v4',
@@ -7900,6 +7901,7 @@ test('Progress suggests plan activities, charts recorded results and keeps accou
     release();
     await flush();
   });
+  assert.doesNotMatch(renderedTrainingText(screen), /Cable row|No results yet/);
   assert.equal(input(screen, 'Weekly mileage').props.accessibilityValue.text, '4 mi');
   assert.equal(input(screen, 'Long run').props.accessibilityValue.text, '3 mi · 10:00 /mi');
   assert.match(renderedTrainingText(screen), /1 session · last 28 days/);
@@ -7937,6 +7939,23 @@ test('Progress suggests plan activities, charts recorded results and keeps accou
   screen = await mountTraining({ initialTab: 'progress', userId: 'bob' });
   await weightPress(screen, 'Manage');
   assert.ok(input(screen, 'Pin Dumbbell press'));
+  await weightPress(screen, 'Pin Dumbbell press');
+  await weightPress(screen, 'Done');
+  const recorded = workouts.splice(0);
+  await weightPress(screen, 'Week');
+  await weightPress(screen, 'Progress');
+  assert.doesNotMatch(
+    renderedTrainingText(screen),
+    /Dumbbell press|Cable row|Front plank|Long run|Weekly mileage|No results yet/,
+  );
+  assert.match(renderedTrainingText(screen), /Finish a workout/);
+  await weightPress(screen, 'Manage');
+  assert.doesNotMatch(renderedTrainingText(screen), /Dumbbell press|Cable row|Front plank/);
+  await weightPress(screen, 'Done');
+  workouts.push(...recorded);
+  await weightPress(screen, 'Week');
+  await weightPress(screen, 'Progress');
+  assert.match(renderedTrainingText(screen), /Pinned[\s\S]*Dumbbell press/);
 });
 test('Progress owns weight tools and preserves its draft across tab navigation without AI or nutrition writes', async (t) => {
   globalThis.__fitquestSecure.clear();

@@ -191,10 +191,12 @@ function AccountProgress({
   }, [userId, refresh, onHistory]);
   async function save(change: Pick<ProgressPreferences, 'pinned' | 'hidden'>) {
     const keys = [...change.pinned, ...change.hidden];
+    const titles = { ...prefs?.titles };
+    for (const track of tracks) titles[track.key] = track.title;
     const next = {
       ...change,
       titles: Object.fromEntries(
-        tracks.filter((t) => keys.includes(t.key)).map((t) => [t.key, t.title]),
+        keys.filter((key) => titles[key]).map((key) => [key, titles[key]!]),
       ),
     };
     if (saving) return;
@@ -213,10 +215,6 @@ function AccountProgress({
     ? progressTracks(plan, history, journalToday(zone), zone, distance, weight)
     : [];
   const selected = prefs ?? { pinned: [], hidden: [], titles: {} };
-  for (const [key, title] of Object.entries(selected.titles)) {
-    if (history && !tracks.some((t) => t.key === key))
-      tracks.push({ key, title, points: [], latest: 'No results yet', suggested: false });
-  }
   const visible = tracks.filter((t) => !selected.hidden.includes(t.key));
   const pinned = visible.filter((t) => selected.pinned.includes(t.key));
   const suggested = visible.filter((t) => !selected.pinned.includes(t.key) && t.suggested);

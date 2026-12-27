@@ -78,7 +78,7 @@ export function progressTracks(
       if (suggested) previous.suggested = true;
       return previous;
     }
-    const track: Track = { key, title, latest: 'No results yet', points: [], suggested };
+    const track: Track = { key, title, latest: '', points: [], suggested };
     tracks.set(key, track);
     return track;
   }
@@ -177,15 +177,17 @@ export function progressTracks(
       track.latest = `${count} ${count === 1 ? 'session' : 'sessions'} · last 28 days`;
     }
   }
-  const rows = [...tracks.values()].sort(
-    (a, b) =>
-      Number(b.suggested) - Number(a.suggested) ||
-      Number(b.key.includes('weighted_reps')) - Number(a.key.includes('weighted_reps')) ||
-      b.points.length - a.points.length,
-  );
-  if (long.suggested || long.points.length) rows.unshift(long);
+  const rows = [...tracks.values()]
+    .filter((track) => track.points.length > 0)
+    .sort(
+      (a, b) =>
+        Number(b.suggested) - Number(a.suggested) ||
+        Number(b.key.includes('weighted_reps')) - Number(a.key.includes('weighted_reps')) ||
+        b.points.length - a.points.length,
+    );
+  if (long.points.length) rows.unshift(long);
   if (runs.points.length) rows.push(runs);
-  if (running || weeks.size) {
+  if (weeks.size) {
     const points = Array.from({ length: 6 }, (_, i) => {
       const date = shiftFoodDate(currentMonday, (i - 5) * 7);
       const value = weeks.get(date) ?? null;
