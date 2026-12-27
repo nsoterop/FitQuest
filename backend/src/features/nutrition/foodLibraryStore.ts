@@ -143,10 +143,32 @@ export function foodLibraryStore(pool: Pool) {
             document = libraryFromEntry(entry.document);
           } else {
             document = cmd.document;
+            if (cmd.estimateOperation) {
+              const estimate = (
+                await c.query(
+                  `SELECT o.candidate FROM fitquest.food_operations o
+                 JOIN fitquest.onboarding_attempts a ON a.user_id=o.user_id AND a.id=o.attempt_id
+                 WHERE o.user_id=$1 AND o.id=$2 AND o.status='completed'
+                   AND a.prompt_version='recipe-estimate-v1' AND o.created_at>now()-interval '24 hours'`,
+                  [a.userId, cmd.estimateOperation],
+                )
+              ).rows[0]?.candidate?.document;
+              if (
+                !estimate ||
+                !isDeepStrictEqual(
+                  estimate.items,
+                  document.ingredients.map((i) => i.item),
+                ) ||
+                !isDeepStrictEqual(estimate.assumptions, document.assumptions) ||
+                document.ingredients.some((i) => i.amount !== 1)
+              )
+                fail('food_candidate_changed');
+            }
             for (const ingredient of document.ingredients)
               for (const n of foodNutrients)
                 if (
                   ingredient.item.nutrients[n]?.source === 'estimated' &&
+                  !cmd.estimateOperation &&
                   !item?.document.ingredients.some(
                     (i) =>
                       sameFoodPortion(i.item, ingredient.item) &&

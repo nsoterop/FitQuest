@@ -354,15 +354,6 @@ function AccountProfileForm({
           initialState={initialTraining}
           initialTab={coachingWeek ? 'week' : undefined}
           initialPlanId={coachingWeek ? coachingPlanId : undefined}
-          onCoaching={
-            coachingAvailable
-              ? () => {
-                  setCoachingWeek(true);
-                  setInitialTraining(undefined);
-                  setCoaching(true);
-                }
-              : undefined
-          }
           onClarify={(request) => {
             setRecovery(request);
             setTraining(false);

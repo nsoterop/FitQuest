@@ -49,6 +49,7 @@ test('workout completion route verifies the account, returns minimal status and 
   const app = buildApp(false, {
     ...dependencies(),
     journal: {
+      progress: unused,
       sessionStates: unused,
       list: unused,
       read: unused,
@@ -124,6 +125,7 @@ test('logging capability protects v2 writes and reads while preserving v1 journa
   const app = buildApp(false, {
     ...dependencies(),
     journal: {
+      progress: unused,
       sessionStates: unused,
       list: unused,
       readOperation: unused,
@@ -676,6 +678,7 @@ test('private training, food, journal and weight requests never log input, crede
       },
       food: { read: fail, readOperation: fail, command: fail },
       journal: {
+        progress: fail,
         sessionStates: fail,
         completedSessions: fail,
         list: fail,

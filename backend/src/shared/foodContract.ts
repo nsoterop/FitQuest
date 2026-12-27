@@ -44,7 +44,56 @@ export type FoodEntry = {
 // complete is a retained legacy flag. ended is derived at read time, never written at midnight.
 export type FoodDay = { date: string; revision: number; complete: boolean; ended?: boolean };
 export type FoodState = { entries: FoodEntry[]; days: FoodDay[]; dates: string[]; today: string };
+export const recipeUnits = [
+  'g',
+  'kg',
+  'oz',
+  'lb',
+  'ml',
+  'L',
+  'cup',
+  'tbsp',
+  'tsp',
+  'fl oz',
+  'piece',
+  'slice',
+  'serving',
+] as const;
+export type RecipeIngredient = {
+  name: string;
+  brand: string;
+  quantity: number;
+  unit: (typeof recipeUnits)[number];
+};
+export function validRecipeIngredients(v: unknown): v is RecipeIngredient[] {
+  return (
+    Array.isArray(v) &&
+    v.length > 0 &&
+    v.length <= 12 &&
+    v.every(
+      (i) =>
+        keys(i, ['name', 'brand', 'quantity', 'unit']) &&
+        text(i.name, 80) &&
+        typeof i.brand === 'string' &&
+        i.brand.length <= 60 &&
+        Number.isFinite(i.quantity) &&
+        i.quantity > 0 &&
+        i.quantity <= 100000 &&
+        Math.abs(i.quantity * 1000 - Math.round(i.quantity * 1000)) < 1e-7 &&
+        recipeUnits.includes(i.unit),
+    )
+  );
+}
+export function recipePortion(i: RecipeIngredient) {
+  return {
+    name: i.brand ? `${i.name} · ${i.brand}` : i.name,
+    portion: `${i.quantity} ${i.unit}`,
+    quantity: i.quantity,
+    unit: i.unit,
+  };
+}
 export type FoodCommand = { operationId: string } & (
+  | { kind: 'estimateRecipe'; ingredients: RecipeIngredient[] }
   | {
       kind: 'interpret';
       message: string;
@@ -288,6 +337,7 @@ export type LibraryCommand = { operationId: string } & (
       libraryId: string | null;
       expectedRevision: number | null;
       document: LibraryDocument;
+      estimateOperation?: string;
     }
   | {
       kind: 'log';
@@ -347,7 +397,15 @@ export function validLibraryCommand(v: unknown): v is LibraryCommand {
     );
   if (c.kind === 'save')
     return (
-      exact(c, ['operationId', 'kind', 'libraryId', 'expectedRevision', 'document']) &&
+      exact(c, [
+        'operationId',
+        'kind',
+        'libraryId',
+        'expectedRevision',
+        'document',
+        ...('estimateOperation' in c ? ['estimateOperation'] : []),
+      ]) &&
+      (!('estimateOperation' in c) || foodId(c.estimateOperation)) &&
       (c.libraryId === null
         ? c.expectedRevision === null
         : foodId(c.libraryId) && rev(c.expectedRevision)) &&

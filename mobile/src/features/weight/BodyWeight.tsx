@@ -1,5 +1,6 @@
 import { useWeightUnits } from '../account/WeightUnitPreference';
-import { weightEntry, weightNumber, type WeightUnit } from '../account/weightUnits';
+import { Trend } from '../progress/Trend';
+import { convertWeight, weightEntry, weightNumber, type WeightUnit } from '../account/weightUnits';
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Action, Notice, ui } from '../../components/Design';
@@ -262,6 +263,24 @@ function WeightAccount({ userId, accessToken, onSessionEnded }: Props) {
             ? 'No weight measurements yet.'
             : 'Loading weight…'}
       </Text>
+      {list.items.length > 1 && (
+        <Trend
+          points={list.items
+            .slice(0, 6)
+            .reverse()
+            .flatMap((e) =>
+              e.measurement
+                ? [
+                    {
+                      date: e.measurement.date,
+                      value: convertWeight(e.measurement.value, e.measurement.unit, unit),
+                      detail: description(e, unit),
+                    },
+                  ]
+                : [],
+            )}
+        />
+      )}
       {!!error && <Notice error>{error}</Notice>}
       {!!notice && (
         <Text accessibilityLiveRegion="polite" style={ui.copy}>

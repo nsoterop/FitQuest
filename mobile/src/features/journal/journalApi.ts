@@ -1,5 +1,9 @@
 import { accountRequestHeaders } from '../account/accountRequestHeaders.ts';
 import {
+  validWorkoutProgress,
+  type WorkoutProgress,
+} from '../../../../backend/src/shared/workoutProgress';
+import {
   validJournal,
   validJournalCompletions,
   validJournalSessionStates,
@@ -38,7 +42,13 @@ export class JournalError extends Error {
   }
 }
 export async function journalRequest<
-  T extends Journal | JournalList | JournalReceipt | JournalCompletions | JournalSessionStates,
+  T extends
+    | Journal
+    | JournalList
+    | JournalReceipt
+    | JournalCompletions
+    | JournalSessionStates
+    | WorkoutProgress,
 >(path: string, token: string, signal: AbortSignal, command?: JournalCommand): Promise<T> {
   try {
     const u = new URL(process.env.EXPO_PUBLIC_API_URL ?? '');
@@ -78,6 +88,8 @@ export async function journalRequest<
               (v.journalId !== command.journalId || v.revision !== command.expectedRevision + 1))))
       )
         throw Error();
+    } else if (path === '/progress') {
+      if (!validWorkoutProgress(v)) throw Error();
     } else if (path.startsWith('/session-states?')) {
       if (!validJournalSessionStates(v)) throw Error();
     } else if (path.startsWith('/completed-sessions?') || path.startsWith('/finished-sessions?')) {

@@ -252,6 +252,34 @@ export async function verifyJournalDatabase(
         await save({ ...entry.document, outcome: 'finished', run: actual });
         assert.deepEqual(entry.document.run, actual);
         assert.deepEqual(entry.document.results, results);
+        const app = buildApp(false, { journal: store, verifyAccount: async () => f.a });
+        try {
+          const reply = await app.inject({
+            url: '/workout-journal/progress',
+            headers: {
+              authorization: 'Bearer synthetic',
+              'X-FitQuest-Logging': '2',
+              'X-FitQuest-Run': '1',
+            },
+          });
+          assert.equal(reply.statusCode, 200);
+          assert.equal(reply.headers['cache-control'], 'no-store');
+          assert.deepEqual(reply.json(), {
+            truncated: false,
+            workouts: [
+              {
+                performedDate: entry.document.performedDate,
+                performedAt: null,
+                title: entry.document.title,
+                run: actual,
+                results: [],
+              },
+            ],
+          });
+          assert.deepEqual((await store.progress(other.a)).workouts, []);
+        } finally {
+          await app.close();
+        }
         await assert.rejects(store.read(other.a, entry.id), { code: 'journal_missing' });
         const { run: _hidden, ...olderDocument } = entry.document;
         await save({
@@ -261,6 +289,7 @@ export async function verifyJournalDatabase(
         });
         assert.deepEqual(entry.document.run, actual);
         assert.equal(entry.document.outcome, 'in_progress');
+        assert.deepEqual((await store.progress(f.a)).workouts, []);
         await save({ ...entry.document, run: null });
         assert.equal(entry.document.run, null);
         assert.deepEqual(entry.document.results, results);

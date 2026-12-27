@@ -13,6 +13,7 @@ import {
   foodWeek,
   foodId,
   validFoodDocument,
+  validRecipeIngredients,
   foodNutrients,
   type FoodCommand,
   type FoodDocument,
@@ -20,7 +21,7 @@ import {
   type FoodState,
   type FoodCandidate,
 } from '../../shared/foodContract.js';
-import { prepareFood } from './foodProvider.js';
+import { prepareFood, prepareRecipe } from './foodProvider.js';
 import { safeDiagnostic, type ProviderDiagnostic } from '../../ai/providerDiagnostics.js';
 import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
 type FoodOperationRow = {
@@ -40,7 +41,10 @@ export function checkFoodCommand(v: unknown): FoodCommand {
   const c = v as FoodCommand;
   if (!foodId(c.operationId)) return fail('invalid_request', 400);
   const base = ['operationId', 'kind'];
-  if (c.kind === 'interpret') {
+  if (c.kind === 'estimateRecipe') {
+    if (!fields(c, [...base, 'ingredients']) || !validRecipeIngredients(c.ingredients))
+      return fail('invalid_request', 400);
+  } else if (c.kind === 'interpret') {
     if (
       !fields(c, [
         ...base,
@@ -238,7 +242,8 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
               ? cmd.timeZone
               : null;
         if (date && zone && date > foodToday(zone, clock())) fail('future_food', 422);
-        if (cmd.kind === 'interpret') {
+        if (cmd.kind === 'interpret' || cmd.kind === 'estimateRecipe') {
+          const recipe = cmd.kind === 'estimateRecipe';
           const age = (
             await c.query(
               'SELECT fitquest.profile_age(age,birthday) AS age FROM fitquest.profiles WHERE user_id=$1',
@@ -256,16 +261,18 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
           )
             fail('food_pending');
           const context: unknown[] = [];
-          let previous = cmd.previousOperation;
-          const target = cmd.entryId
-            ? (
-                await c.query(
-                  'SELECT document,revision,deleted_at FROM fitquest.food_entries WHERE user_id=$1 AND id=$2',
-                  [a.userId, cmd.entryId],
-                )
-              ).rows[0]
-            : null;
+          let previous = recipe ? null : cmd.previousOperation;
+          const target =
+            !recipe && cmd.entryId
+              ? (
+                  await c.query(
+                    'SELECT document,revision,deleted_at FROM fitquest.food_entries WHERE user_id=$1 AND id=$2',
+                    [a.userId, cmd.entryId],
+                  )
+                ).rows[0]
+              : null;
           if (
+            !recipe &&
             cmd.entryId &&
             (!target || target.deleted_at || target.revision !== cmd.expectedRevision)
           )
@@ -279,6 +286,7 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
               row.status !== 'completed' ||
               !row.candidate ||
               !row.message ||
+              recipe ||
               row.entry_id !== cmd.entryId
             )
               fail('food_context_expired');
@@ -289,21 +297,34 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
           let work: { attempt: string; body: string; date: string; timeZone: string } | undefined,
             error = 'ai_disabled';
           if (provider) {
-            const prepared = prepareFood(provider, {
-              message: cmd.message,
-              date: cmd.date,
-              timeZone: cmd.timeZone,
-              today: foodToday(cmd.timeZone, clock()),
-              context,
-            });
+            const prepared = recipe
+              ? prepareRecipe(provider, cmd.ingredients)
+              : prepareFood(provider, {
+                  message: cmd.message,
+                  date: cmd.date,
+                  timeZone: cmd.timeZone,
+                  today: foodToday(cmd.timeZone, clock()),
+                  context,
+                });
             const attempt = randomUUID();
             await c.query(
-              "INSERT INTO fitquest.onboarding_attempts(user_id,id,purpose,state,model,prompt_version,schema_version) VALUES($1,$2,$3,'not_dispatched',$4,'food-v1','food-v1')",
-              [a.userId, attempt, provider.purpose ?? 'app', provider.model],
+              "INSERT INTO fitquest.onboarding_attempts(user_id,id,purpose,state,model,prompt_version,schema_version) VALUES($1,$2,$3,'not_dispatched',$4,$5,$5)",
+              [
+                a.userId,
+                attempt,
+                provider.purpose ?? 'app',
+                provider.model,
+                recipe ? 'recipe-estimate-v1' : 'food-v1',
+              ],
             );
             error = (await reserveAI(c, attempt, prepared.reserveMicro, provider.capMicro)) ?? '';
             if (!error)
-              work = { attempt, body: prepared.body, date: cmd.date, timeZone: cmd.timeZone };
+              work = {
+                attempt,
+                body: prepared.body,
+                date: recipe ? foodToday('UTC', clock()) : cmd.date,
+                timeZone: recipe ? 'UTC' : cmd.timeZone,
+              };
           }
           await c.query(
             "INSERT INTO fitquest.food_operations(user_id,id,digest,kind,status,error_code,message,previous_operation,attempt_id,entry_id,deadline) VALUES($1,$2,$3,'interpret',$4,$5,$6,$7,$8,$9,now()+interval '65 seconds')",
@@ -313,10 +334,10 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
               digest,
               work ? 'pending' : 'failed',
               work ? null : error,
-              cmd.message,
-              cmd.previousOperation,
+              recipe ? null : cmd.message,
+              recipe ? null : cmd.previousOperation,
               work?.attempt ?? null,
-              cmd.entryId,
+              recipe ? null : cmd.entryId,
             ],
           );
           return { operation: op(await operation(c, a, cmd.operationId)), work };
@@ -365,6 +386,7 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
               if (
                 candidate.kind !== 'interpret' ||
                 candidate.status !== 'completed' ||
+                !candidate.message ||
                 candidate.entry_id !== cmd.entryId ||
                 !candidate.candidate?.document
               )

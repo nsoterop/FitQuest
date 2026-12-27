@@ -17,22 +17,20 @@ export function PlanningPermission({
   timeZone,
   busy,
   onChange,
-  sundayOptIn = false,
 }: {
   consent: PlanningConsent | null | undefined;
   historyConsent?: HistoryConsent | null;
   timeZone?: string;
   busy: boolean;
   onChange: (granted: boolean) => void;
-  sundayOptIn?: boolean;
 }) {
   const granted = hasPlanningConsent(consent);
   const recurring =
     hasRecurringPlanningConsent(consent) && hasRecurringHistoryConsent(historyConsent);
   return (
     <View style={{ gap: 12, paddingVertical: 12 }}>
-      {!sundayOptIn && <Text style={ui.section}>OpenAI sharing permission</Text>}
-      {granted && !sundayOptIn ? (
+      <Text style={ui.section}>OpenAI sharing permission</Text>
+      {granted ? (
         <>
           <Text style={ui.copy}>
             {recurring
@@ -50,24 +48,18 @@ export function PlanningPermission({
       {!recurring && (
         <>
           <Text style={ui.copy}>{recurringDisclosure}</Text>
-          {timeZone && !sundayOptIn && <Text style={ui.copy}>Sunday 9 PM · {timeZone}</Text>}
+          {timeZone && <Text style={ui.copy}>Sunday 9 PM · {timeZone}</Text>}
           <Action
-            label={
-              sundayOptIn
-                ? 'Allow OpenAI sharing and enable Sunday planning'
-                : 'Allow profile sharing with OpenAI'
-            }
+            label="Allow profile sharing with OpenAI"
             disabled={busy}
             onPress={() => onChange(true)}
           />
-          {!sundayOptIn && (
-            <Action
-              label="Decline profile sharing"
-              secondary
-              disabled={busy || consent?.granted === false}
-              onPress={() => onChange(false)}
-            />
-          )}
+          <Action
+            label="Decline profile sharing"
+            secondary
+            disabled={busy || consent?.granted === false}
+            onPress={() => onChange(false)}
+          />
           {consent?.granted === false && (
             <Text style={ui.copy}>Sharing declined. No new plan request will be sent.</Text>
           )}

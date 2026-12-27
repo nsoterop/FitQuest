@@ -10,7 +10,6 @@ import {
   recurringConsentScope,
 } from '../../../../backend/src/shared/planningConsent';
 import { PlanningPermission } from './PlanningPermission';
-import { NutritionTargets } from '../nutrition/NutritionTargets';
 import { isDocumentVersion } from '../../../../backend/src/shared/documentPlanContract';
 import { NutritionScreen } from '../nutrition/NutritionScreen';
 import { ProgressScreen } from '../progress/ProgressScreen';
@@ -35,6 +34,7 @@ import { AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-na
 import {
   hasAcceptedTraining,
   acceptedPlanForDate,
+  acceptedTrainingPlan,
   needsClarification,
   weekComplete,
   TrainingError,
@@ -65,7 +65,6 @@ type TrainingProps = {
   onClose: () => void;
   onSessionEnded?: () => void;
   onClarify?: (request: RecoveryRequest) => void;
-  onCoaching?: () => void;
   generateOnOpen?: boolean;
   refreshVersion?: number;
 };
@@ -82,7 +81,6 @@ function AccountTrainingScreen({
   onClose,
   onSessionEnded,
   onClarify,
-  onCoaching,
   generateOnOpen = false,
   refreshVersion = 0,
 }: TrainingProps) {
@@ -478,6 +476,7 @@ function AccountTrainingScreen({
     );
   }
   const document = isDocumentVersion(shown?.schemaVersion);
+  const calendar = document && shown?.reviewState === 'accepted';
   const permitted = hasPlanningConsent(state?.consent);
   const changeConsent = (granted: boolean) =>
     void run(async (request) => {
@@ -542,21 +541,17 @@ function AccountTrainingScreen({
             : 'Review your week.'
           : 'Your training'}
       </Text>
-      {busy && (
+      {busy && !calendar && (
         <Text accessibilityLiveRegion="polite" style={styles.copy}>
           Loading or generating…
         </Text>
       )}
-      {state?.coaching && onCoaching && (
-        <Action label="Open coaching conversation" onPress={onCoaching} secondary compact />
-      )}
-
-      {state && !state.summary && (
+      {state && !state.summary && !calendar && (
         <Text style={styles.copy}>
           Complete onboarding to save a training summary and create your week.
         </Text>
       )}
-      {state?.summary && (
+      {state?.summary && !calendar && (
         <>
           {!(onboarded && state.coaching) && !hasRecurringPlanningConsent(state.consent) && (
             <PlanningPermission
@@ -603,13 +598,21 @@ function AccountTrainingScreen({
               )}
         </>
       )}
-      {nextWeek}
       {shown && (
         <View style={{ gap: 20 }}>
-          <Text style={ui.copy}>
-            {dateLabel(shown.dates[0]!)} – {dateLabel(shown.dates.at(-1)!)}
-          </Text>
-          {shown.contextCapturedAt && (
+          {calendar && (
+            <DocumentWeek
+              plan={shown}
+              completed={completion.completed}
+              onOpen={(selection) => openWorkout(shown, selection)}
+            />
+          )}
+          {!calendar && (
+            <Text style={ui.copy}>
+              {dateLabel(shown.dates[0]!)} – {dateLabel(shown.dates.at(-1)!)}
+            </Text>
+          )}
+          {!calendar && shown.contextCapturedAt && (
             <Text style={ui.copy}>
               Progress captured {new Date(shown.contextCapturedAt).toLocaleString()}.
               {shown.contextChanged
@@ -710,19 +713,14 @@ function AccountTrainingScreen({
                   </Text>
                 </View>
               ))}
-          {isDocumentVersion(shown.schemaVersion) ? (
+          {document && !calendar && (
             <DocumentWeek
               plan={shown}
               completed={completion.completed}
               onOpen={(selection) => openWorkout(shown, selection)}
             />
-          ) : (
-            shown.schemaVersion === 'complete-week-v1' && <CompleteWeekView plan={shown} />
           )}
-          <NutritionTargets
-            nutrition={shown.documentOverview?.nutrition}
-            pending={shown.reviewState !== 'accepted'}
-          />
+          {shown.schemaVersion === 'complete-week-v1' && <CompleteWeekView plan={shown} />}
           {shown.outline &&
             !needsClarification(shown.outline) &&
             !shown.outline.coverage.length &&
@@ -871,6 +869,7 @@ function AccountTrainingScreen({
             )}
         </View>
       )}
+      {nextWeek}
       {state?.nextOffset &&
         button(
           'Older saved weeks',
@@ -999,22 +998,15 @@ function AccountTrainingScreen({
           ) : tab === 'today' &&
             isDocumentVersion(accepted?.schemaVersion) &&
             accepted.documentOverview ? (
-            <>
-              <DocumentToday
-                selection={daySelection}
-                onSelect={setDaySelection}
-                plan={accepted}
-                completed={completion.completed}
-                onWeek={() => setTab('week')}
-                onOpen={(selection) => openWorkout(accepted, selection)}
-              />
-              {shown?.reviewState === 'draft' &&
-                button('Review updated week', () => setTab('week'), true)}
-              {nextWeek}
-            </>
+            <DocumentToday
+              selection={daySelection}
+              onSelect={setDaySelection}
+              plan={accepted}
+              completed={completion.completed}
+              onOpen={(selection) => openWorkout(accepted, selection)}
+            />
           ) : tab === 'today' ? (
             <>
-              {nextWeek}
               <Text accessibilityRole="header" style={ui.title}>
                 Today.
               </Text>
@@ -1025,11 +1017,10 @@ function AccountTrainingScreen({
                     : 'Loading your saved training…'
                   : state.summary
                     ? onboarded
-                      ? 'Outside your saved week. No accepted workout is saved for this date. Open a saved week to review it.'
+                      ? 'Outside your saved week. No workout is saved for this date.'
                       : 'Open your saved week to review its current status and sessions.'
                     : 'Complete onboarding to build your week.'}
               </Text>
-              {button('View saved week', () => setTab('week'))}
               {!state?.summary && button('Start onboarding', close, true)}
             </>
           ) : (
@@ -1070,6 +1061,10 @@ function AccountTrainingScreen({
       )}
       {tab === 'progress' && onboarded && (
         <ProgressScreen
+          plan={
+            acceptedPlanForDate(state, localToday(state?.summary?.timeZone))?.documentPlan ??
+            state?.plans.map(acceptedTrainingPlan).find((plan) => plan?.documentPlan)?.documentPlan
+          }
           userId={userId}
           accessToken={accessToken}
           onSessionEnded={onSessionEnded}

@@ -7,12 +7,8 @@ import { foodToday } from '../../shared/foodContract.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
 import type { PlanningInput } from '../planning/planningDomain.js';
 import type { JournalDocument, JournalSnapshot } from '../../shared/journalContract.js';
-import { legacyExerciseLogging } from '../../shared/exerciseLogging.js';
-import {
-  strengthSuperset,
-  supersetComponentName,
-  supersetResultId,
-} from '../../shared/strengthSuperset.js';
+import { presentationPrefix } from '../../shared/workoutProgress.js';
+import { exerciseKey, prescribedLoad } from '../journal/progressProjection.js';
 import { isRunCompletion, resultLogged } from '../../shared/journalContract.js';
 type ProgressJournalRow = {
   id: string;
@@ -56,25 +52,6 @@ export function stableProgress(v: unknown): string {
   );
 }
 const digest = (v: unknown) => createHash('sha256').update(stableProgress(v)).digest('hex');
-// Only strip FitQuest display labels. Keep all exercise variation and equipment words.
-const presentationPrefix = '^(superset [0-9]+ · [0-9]+ · |[a-z][1-4]([.):]| ·)? )';
-const exerciseKey = (name: string) =>
-  name.toLowerCase().replace(/\s+/g, ' ').trim().replace(new RegExp(presentationPrefix), '');
-function prescribedLoad(s: JournalSnapshot, id: string, name: string) {
-  const row = s.exercises.find((e) => e.id === id);
-  if (row) return row.logging?.load ?? legacyExerciseLogging(row.prescription, row.mode).load;
-  // Older combined snapshots retain their original ID; derive context only for known split rows.
-  for (const parent of s.exercises) {
-    if (parent.mode !== 'completion' || parent.id.slice(0, -1) !== id.slice(0, -1)) continue;
-    const component = strengthSuperset(parent.name, parent.prescription).find(
-      (e, i) =>
-        supersetResultId(parent.id, i) === id &&
-        supersetComponentName(e.exercise, parent.position, i) === name,
-    );
-    if (component) return component.logging?.load ?? null;
-  }
-  return null;
-}
 function projectJournalRecord(r: ProgressJournalRow) {
   const d = r.document as JournalDocument,
     s = r.snapshot as JournalSnapshot;

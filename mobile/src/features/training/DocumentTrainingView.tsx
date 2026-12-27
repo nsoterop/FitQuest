@@ -1,7 +1,7 @@
 import { Icon } from '../../components/Icon';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { TrainingPlan } from './trainingApi';
-import { Action, Notice, colors, ui } from '../../components/Design';
+import { Notice, colors, ui } from '../../components/Design';
 import { rangeText } from './CompleteWeekView';
 import { WorkoutContent } from './WorkoutContent';
 import { completionKey } from './useWorkoutCompletions';
@@ -33,7 +33,6 @@ export function localToday(timeZone?: string) {
 export type WorkoutSelection = { date: string; index: number };
 export function DocumentToday({
   plan,
-  onWeek,
   onOpen,
   selection,
   onSelect,
@@ -42,7 +41,6 @@ export function DocumentToday({
   plan: TrainingPlan;
   selection: WorkoutSelection;
   onSelect: (value: WorkoutSelection) => void;
-  onWeek: () => void;
   onOpen: (selection: WorkoutSelection) => void;
   completed: ReadonlySet<string>;
 }) {
@@ -96,22 +94,15 @@ export function DocumentToday({
             Your saved plan runs from {plan.dates[0]} to {plan.dates.at(-1)}. There is no saved
             session for this date.
           </Text>
-          <Action label="View saved week" onPress={onWeek} />
         </>
       ) : plan.reviewState !== 'accepted' ? (
-        <>
-          <Notice title="Your week is ready to review.">
-            Choose the plan to reveal its saved workouts.
-          </Notice>
-          <Action label="Review your week" onPress={onWeek} />
-        </>
+        <Notice title="Your week is ready to review.">Open Week to review your plan.</Notice>
       ) : !day.sessions.length ? (
         <>
           <Text accessibilityRole="header" style={ui.section}>
             A rest day.
           </Text>
           <Text style={ui.copy}>No sessions are prescribed for this saved date.</Text>
-          <Action label="View saved week" onPress={onWeek} secondary />
         </>
       ) : (
         <>

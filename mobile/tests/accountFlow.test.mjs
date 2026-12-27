@@ -5228,6 +5228,94 @@ async function mountLibrary(extra = {}) {
   });
   return screen;
 }
+test('meal builder estimates a batch once, recovers the lost reply and saves without logging', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { recipePortion } = await import('../../backend/src/shared/foodContract.ts');
+  const posts = [];
+  let estimate, saved;
+  const id = '66666666-6666-4666-8666-666666666666';
+  const reply = (value) => ({ status: 200, json: async () => structuredClone(value) });
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/food-library')) return reply({ items: saved ? [saved] : [] });
+    if (path.endsWith('/food/operations/' + estimate?.id)) return reply(estimate);
+    const cmd = JSON.parse(options.body);
+    posts.push(cmd);
+    if (cmd.kind === 'estimateRecipe') {
+      const items = cmd.ingredients.map((input, i) => ({
+        ...recipePortion(input),
+        nutrients: Object.fromEntries(
+          Object.entries({
+            calories: 200 - i * 100,
+            protein: 10,
+            carbs: 28,
+            fat: 5,
+            fiber: 3,
+            sugar: 2,
+          }).map(([key, value]) => [key, { value, source: 'estimated' }]),
+        ),
+      }));
+      estimate = {
+        id: cmd.operationId,
+        status: 'completed',
+        entryId: null,
+        error: null,
+        candidate: {
+          intent: 'planned',
+          question: null,
+          document: { ...foodFixture(), items, assumptions: ['Plain milk'] },
+        },
+      };
+      throw Error('Lost response');
+    }
+    assert.equal(cmd.kind, 'save');
+    saved = { id, revision: 1, document: cmd.document };
+    return reply({ id: cmd.operationId, libraryId: id, entryId: null });
+  };
+  let screen = await mountLibrary();
+  t.after(async () => act(async () => screen.unmount()));
+  const tap = async (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  const fill = async (label, value) =>
+    act(async () => input(screen, label).props.onChangeText(value));
+  await tap('Create meal');
+  await fill('Name', 'Morning bowl');
+  await tap('Breakfast');
+  await tap('Add ingredient');
+  await fill('Ingredient name 1', 'Oats');
+  await fill('Brand name 1 (optional)', 'Example');
+  await fill('Serving size 1', '50');
+  await tap('Add ingredient');
+  await fill('Ingredient name 2', 'Milk');
+  await tap('Unit 2: g');
+  await tap('cup');
+  await fill('Serving size 2', '0.5');
+  await fill('Servings in this recipe', '2');
+  assert.equal(posts.length, 0);
+  await tap('Estimate nutrition with AI');
+  assert.deepEqual(posts[0].ingredients, [
+    { name: 'Oats', brand: 'Example', quantity: 50, unit: 'g' },
+    { name: 'Milk', brand: '', quantity: 0.5, unit: 'cup' },
+  ]);
+  await act(async () => screen.unmount());
+  screen = await mountLibrary();
+  await tap('Check estimate status');
+  await tap('Resume library draft');
+  assert.match(renderedTrainingText(screen), /300 kcal/);
+  assert.match(renderedTrainingText(screen), /150 kcal/);
+  assert.match(text(screen), /Plain milk/);
+  assert.equal(posts.length, 1);
+  await tap('Save meal');
+  assert.equal(posts[1].estimateOperation, posts[0].operationId);
+  assert.equal(saved.document.meal, 'Breakfast');
+  assert.equal(saved.document.ingredients[0].item.name, 'Oats · Example');
+  assert.equal(saved.document.ingredients[1].item.portion, '0.5 cup');
+  assert.equal(posts.length, 2);
+  assert.ok(input(screen, 'Morning bowl · v1'));
+});
 test('library preserves editor draft, supplied/unknown nutrients, ingredient scaling, fractional logging and explicit receipts', async (t) => {
   globalThis.__fitquestSecure.clear();
   const items = [];
@@ -5254,7 +5342,7 @@ test('library preserves editor draft, supplied/unknown nutrients, ingredient sca
     };
   };
   let screen = await mountLibrary();
-  await act(async () => press(screen, 'Create recipe'));
+  await act(async () => press(screen, 'Enter recipe manually'));
   for (const [key, value] of [
     ['Recipe name', 'Test bowl'],
     ['Ingredient 1', 'Oats'],
@@ -5879,7 +5967,7 @@ test('leaving an account while its consent reply is pending cannot continue its 
   assert.equal(server.requests.filter((r) => r.url.endsWith('/generate')).length, 0);
 });
 
-test('combined nutrition preview and acceptance keep workouts hidden and retain targets on reopen without generation', async (t) => {
+test('week review and acceptance keep nutrition targets off the calendar and preserve saved values', async (t) => {
   const { nutritionDocumentFixture } =
       await import('../../backend/src/tests/fixtures/documentPlanFixture.ts'),
     { documentOverview } = await import('../../backend/src/shared/documentPlanContract.ts');
@@ -5900,8 +5988,7 @@ test('combined nutrition preview and acceptance keep workouts hidden and retain 
     return { status: 200, json: async () => structuredClone(saved) };
   };
   let screen = await mountTraining();
-  assert(text(screen).includes('Recommended nutrition targets'));
-  assert(text(screen).includes('2350'));
+  assert.doesNotMatch(text(screen), /Recommended nutrition targets|2350/);
   assert(!text(screen).includes('Dumbbell squat'));
   await act(async () => {
     press(screen, 'Use this plan');
@@ -5911,7 +5998,8 @@ test('combined nutrition preview and acceptance keep workouts hidden and retain 
   await act(async () => screen.unmount());
   screen = await mountTraining({ initialTab: 'week' });
   t.after(async () => act(async () => screen.unmount()));
-  assert(text(screen).includes('2350'));
+  assert.doesNotMatch(text(screen), /Recommended nutrition targets|2350/);
+  assert.equal(p.documentOverview.nutrition.caloriesKcal, 2350);
   assert.equal(accepts, 1);
 });
 
@@ -7460,6 +7548,94 @@ test('journal history is reachable from account before onboarding without genera
 
 const { BodyWeight } = await import('../src/features/weight/BodyWeight.tsx');
 const { privateWeightDrafts } = await import('../src/features/weight/weightStorage.ts');
+test('Progress suggests plan activities, charts recorded results and keeps account-specific pins and hidden rows', async (t) => {
+  t.mock.timers.setTime(new Date('2026-10-06T16:00:00Z').getTime());
+  globalThis.__fitquestSecure.clear();
+  const { journalDocumentFixture } =
+    await import('../../backend/src/tests/fixtures/documentPlanFixture.ts');
+  const { documentOverview } = await import('../../backend/src/shared/documentPlanContract.ts');
+  const { saved } = await batchDocumentState('accepted');
+  const p = saved.plans[0];
+  const doc = journalDocumentFixture(p.dates);
+  const session = doc.days[0].sessions[0];
+  session.title = 'Long easy run';
+  session.exercises = [
+    {
+      exercise: 'A1. Dumbbell press',
+      loggingMode: 'weighted_reps',
+      prescription: '3 × 8 at 20 lb per hand',
+    },
+    { exercise: 'Front plank', loggingMode: 'completion', prescription: '3 × 30 sec' },
+  ];
+  Object.assign(p, {
+    schemaVersion: 'document-week-v4',
+    documentPlan: doc,
+    documentOverview: documentOverview(doc),
+  });
+  const result = {
+    name: 'A2. Dumbbell press',
+    mode: 'weighted_reps',
+    basis: 'per_hand',
+    sets: [{ weight: 25, unit: 'lb', reps: 8, sets: 1 }],
+  };
+  const workouts = [
+    {
+      performedDate: '2026-10-06',
+      performedAt: null,
+      title: 'Long easy run',
+      run: { distance: 3, unit: 'mi', elapsedSeconds: 1800, recorded: true },
+      results: [
+        result,
+        { name: 'Front plank', mode: 'completion', basis: 'unspecified', sets: [] },
+      ],
+    },
+    {
+      performedDate: '2026-10-05',
+      performedAt: null,
+      title: 'Easy run',
+      run: { distance: 1.609344, unit: 'km', elapsedSeconds: 600, recorded: true },
+      results: [{ ...result, sets: [{ weight: 20, unit: 'lb', reps: 8, sets: 1 }] }],
+    },
+  ];
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method, 'GET');
+    const path = new URL(url).pathname;
+    const data =
+      path === '/training'
+        ? saved
+        : path === '/workout-journal/progress'
+          ? { workouts, truncated: false }
+          : { items: [], nextOffset: null };
+    return { status: 200, json: async () => structuredClone(data) };
+  };
+  let screen = await mountTraining({ initialTab: 'progress' });
+  t.after(async () => act(async () => screen.unmount()));
+  assert.equal(input(screen, 'Weekly mileage').props.accessibilityValue.text, '4 mi');
+  assert.equal(input(screen, 'Long run').props.accessibilityValue.text, '3 mi · 10:00 /mi');
+  assert.match(renderedTrainingText(screen), /1 session · last 28 days/);
+  await weightPress(screen, 'Dumbbell press');
+  assert.match(renderedTrainingText(screen), /20 lb per hand · 8 reps/);
+  await weightPress(screen, 'Manage');
+  await weightPress(screen, 'Pin Dumbbell press');
+  await weightPress(screen, 'Hide Front plank');
+  await weightPress(screen, 'Done');
+  assert.doesNotMatch(renderedTrainingText(screen), /Front plank/);
+  await act(async () => screen.unmount());
+  screen = await mountTraining({ initialTab: 'progress' });
+  assert.doesNotMatch(renderedTrainingText(screen), /Front plank/);
+  assert.match(
+    renderedTrainingText(screen),
+    /Pinned[\s\S]*Dumbbell press[\s\S]*Suggested from your plan/,
+  );
+  await weightPress(screen, 'Manage');
+  await weightPress(screen, 'Show Front plank');
+  await weightPress(screen, 'Done');
+  assert.ok(input(screen, 'Front plank'));
+  await act(async () => screen.unmount());
+  screen = await mountTraining({ initialTab: 'progress', userId: 'bob' });
+  await weightPress(screen, 'Manage');
+  assert.ok(input(screen, 'Pin Dumbbell press'));
+});
 test('Progress owns weight tools and preserves its draft across tab navigation without AI or nutrition writes', async (t) => {
   globalThis.__fitquestSecure.clear();
   const saved = trainingState();
@@ -7819,6 +7995,11 @@ test('legacy next-week input remains recoverable and unknown creation reconciles
   let screen = await mountTraining({ initialTab: 'today' });
   t.after(() => act(async () => screen.unmount()));
   assert.ok(input(screen, 'View workout: Skill and strength'));
+  assert.equal(
+    screen.root.findAllByProps({ accessibilityLabel: 'Recover saved next-week input' }).length,
+    0,
+  );
+  await act(async () => press(screen, 'Week'));
   await act(async () => press(screen, 'Recover saved next-week input'));
   await act(async () => {
     press(screen, 'Check and recover saved next-week request');
@@ -7828,6 +8009,11 @@ test('legacy next-week input remains recoverable and unknown creation reconciles
   assert.equal(first.changes, 'Travel on Tuesday');
   await act(async () => screen.unmount());
   screen = await mountTraining({ initialTab: 'today' });
+  assert.equal(
+    screen.root.findAllByProps({ accessibilityLabel: 'Recover saved next-week input' }).length,
+    0,
+  );
+  await act(async () => press(screen, 'Week'));
   await act(async () => press(screen, 'Recover saved next-week input'));
   assert.equal(input(screen, 'Saved next-week changes').props.value, 'Travel on Tuesday');
   await act(async () => {
@@ -7953,7 +8139,7 @@ test('recurring permission in Account updates scheduling without generation and 
     assert.equal(screen.root.findAllByProps({ accessibilityLabel: label }).length, 0, label);
 });
 
-test('current saved plans render hostile exercise and nutrition text literally without remote requests', async (t) => {
+test('current saved plans keep nutrition off Week and show exercise text literally without remote requests', async (t) => {
   t.mock.timers.setTime(new Date('2026-10-05T16:00:00Z').getTime());
   resetAuth(alice);
   const { journalDocumentFixture } =
@@ -7983,7 +8169,7 @@ test('current saved plans render hostile exercise and nutrition text literally w
   const screen = await mountTraining({ initialTab: 'week' });
   t.after(async () => act(async () => screen.unmount()));
   const strings = () => screen.root.findAllByType('Text').map((n) => n.props.children);
-  assert(strings().includes(rationale));
+  assert(!strings().includes(rationale));
   await act(async () => press(screen, 'Session 1 on 2026-10-05'));
   assert(strings().includes(exercise));
   assert(!strings().includes(prescription)); // The info popup retains exact completion-only instructions.
@@ -9925,14 +10111,27 @@ test('an uncertain reset is checked without replay, can be cancelled and preserv
   assert.equal((await privateDrafts.read(owner.user.id)).text, 'Keep this draft');
 });
 
-test('coached Sunday opt-in discloses both permissions and enrolls without generating now', async (t) => {
-  const { NextWeek } = await import('../src/features/weekly-planning/NextWeek.tsx');
+test('Week opens directly on dates, Today ends at sessions, and Account manages coaching and Sundays', async (t) => {
+  t.mock.timers.setTime(new Date('2026-10-05T16:00:00Z').getTime());
+  globalThis.__fitquestSecure.clear();
+  resetAuth(alice);
   const { saved } = await batchDocumentState('accepted');
   saved.coaching = true;
   saved.coachingSharing = true;
-  saved.schedule = null;
-  const requests = [];
-  const resultingSchedule = {
+  saved.plans[0].contextCapturedAt = '2026-10-05T12:00:00Z';
+  saved.consent = {
+    ...saved.consent,
+    version: 'openai-recurring-week-v2',
+    scope: 'profile-history-sunday-21-planning',
+  };
+  saved.historyConsent = {
+    version: 'openai-progress-recurring-v2',
+    scope: 'sunday-21-workout-weight-history',
+    granted: true,
+    revision: 1,
+    updatedAt: '2026-10-05T16:00:00Z',
+  };
+  saved.schedule = {
     enabled: true,
     revision: 1,
     timeZone: 'America/New_York',
@@ -9940,40 +10139,51 @@ test('coached Sunday opt-in discloses both permissions and enrolls without gener
     lastWeek: null,
     error: null,
   };
-  function Week() {
-    const [state, setState] = React.useState(saved);
-    return React.createElement(NextWeek, {
-      userId: 'coached-sunday',
-      state,
-      busy: false,
-      onOpen: () => assert.fail('No plan should open'),
-      onRequest: async (path, method, body) => {
-        requests.push([path, method, body]);
-        assert.equal(path, '/consent');
-        assert.equal(method, 'PUT');
-        const next = { ...state, schedule: resultingSchedule };
-        setState(next);
-        return next;
-      },
+  const writes = [];
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method === 'PUT') {
+      assert.equal(path, '/training/schedule');
+      const body = JSON.parse(options.body);
+      assert.equal(body.expectedRevision, saved.schedule.revision);
+      writes.push(body.enabled);
+      saved.schedule.enabled = body.enabled;
+      saved.schedule.revision++;
+    } else assert.equal(options.method ?? 'GET', 'GET');
+    if (path === '/coaching') return coachingReply(draftForCoaching());
+    return {
+      status: 200,
+      json: async () => (path === '/profile' ? { profile: payload } : structuredClone(saved)),
+    };
+  };
+  const screen = await mount();
+  t.after(async () => act(async () => screen.unmount()));
+  assert.ok(input(screen, 'View workout: Skill and strength'));
+  assert.doesNotMatch(text(screen), /Sunday planning|View saved week/);
+  await act(async () => press(screen, 'Select 2026-10-07'));
+  assert.match(text(screen), /A rest day/);
+  assert.doesNotMatch(text(screen), /View saved week|Sunday planning/);
+  await act(async () => press(screen, 'Week'));
+  assert.match(renderedTrainingText(screen), /Your week\.\s*Monday, Oct 5/);
+  assert.doesNotMatch(text(screen), /Open coaching conversation|Sunday planning|Progress captured/);
+  await act(async () => press(screen, 'Account'));
+  await act(async () => {
+    press(screen, 'Sharing permission & coaching');
+    await flush();
+  });
+  assert.match(text(screen), /Sunday planning · 9 PM · America\/New_York/);
+  for (const label of [
+    'Pause Sunday planning',
+    'Enable Sunday planning',
+    'Open coaching conversation',
+  ]) {
+    await act(async () => {
+      press(screen, label);
+      await flush();
     });
   }
-  let screen;
-  await act(async () => {
-    screen = TestRenderer.create(React.createElement(Week));
-    await flush();
-  });
-  t.after(async () => act(async () => screen.unmount()));
-  await act(async () => press(screen, 'Enable Sunday planning'));
-  assert.match(renderedTrainingText(screen), /actual workout results/);
-  assert.equal(requests.length, 0);
-  await act(async () => {
-    press(screen, 'Allow OpenAI sharing and enable Sunday planning');
-    await flush();
-  });
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0][2].granted, true);
-  assert.equal(typeof requests[0][2].expectedHistoryRevision, 'number');
-  assert.match(renderedTrainingText(screen), /Sunday planning · 9 PM · America\/New_York/);
+  assert.deepEqual(writes, [false, true]);
+  assert.ok(input(screen, 'Back to coaching settings'));
 });
 
 test('an unchanged foreground check lets callers keep their original credential after verification', async (t) => {
@@ -10046,7 +10256,8 @@ const draftForCoaching = () => ({
   receipts: [],
 });
 
-test('after profile setup, one consent-and-send and one Create week reach a trackable week', async (t) => {
+test('after profile setup, one consent-and-send and one Create week reach a trackable current week', async (t) => {
+  t.mock.timers.setTime(new Date('2026-10-06T12:00:00Z').getTime());
   globalThis.__fitquestSecure.clear();
   resetAuth({ ...alice, user: { ...alice.user, id: 'coach-prompt-first' } });
   const { saved } = await batchDocumentState();
@@ -10113,7 +10324,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
       writes.push('consent');
       assert.equal(JSON.parse(options.body).granted, true);
       assert.equal(JSON.parse(options.body).version, 'openai-coaching-v2');
-      draft = draftForCoaching();
+      draft = { ...draftForCoaching(), starts: ['2026-10-05', '2026-10-12'] };
       return view();
     }
     if (path === '/coaching/commands') {

@@ -761,6 +761,9 @@ export function buildApp(
     if (!options.journal) throw new OnboardingError(503, 'unavailable');
     return options.journal;
   };
+  app.get('/workout-journal/progress', privateRoute, async (r) =>
+    journal().progress(accounts.get(r)!),
+  );
   app.get<{ Querystring: { offset?: string } }>('/workout-journal', privateRoute, async (r) =>
     journal().list(accounts.get(r)!, r.query.offset === undefined ? 0 : Number(r.query.offset)),
   );

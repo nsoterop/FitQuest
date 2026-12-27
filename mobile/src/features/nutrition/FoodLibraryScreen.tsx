@@ -7,6 +7,9 @@ import {
   foodTotal,
   foodNutrients,
   nutrients,
+  recipePortion,
+  type RecipeIngredient,
+  type FoodOperation,
   type FoodItem,
   type FoodEntry,
 } from '../../../../backend/src/shared/foodContract';
@@ -20,7 +23,8 @@ import {
   type LibraryState,
   type LibraryDocument,
 } from '../../../../backend/src/shared/foodContract';
-import { libraryRequest, FoodError } from './foodApi';
+import { libraryRequest, foodRequest, FoodError } from './foodApi';
+import { RecipeBuilder, recipeInputs } from './RecipeBuilder';
 import { privateLibraryDrafts } from '../onboarding/onboardingDraftStorage';
 import { emptyLibraryDraft, type LibraryDraft } from './foodLibraryDraft';
 import { operationId } from '../onboarding/onboardingApi';
@@ -43,6 +47,43 @@ const sources = {
   unknown: 'Unknown',
 };
 const fmt = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 1 });
+function RecipeTotals({ doc }: { doc: LibraryDocument }) {
+  const batch = {
+    ...doc,
+    servings: 1,
+    items: doc.ingredients.map((i) => i.item),
+    date: '2026-01-01',
+    time: null,
+    timeZone: 'UTC',
+  };
+  const total = (n: (typeof foodNutrients)[number]) => foodTotal([batch], n);
+  return (
+    <>
+      <Text style={ui.section}>Estimated recipe totals</Text>
+      {nutrients.map((n) => {
+        const value = total(n);
+        const unit = n === 'calories' ? 'kcal' : 'g';
+        return (
+          <View key={n} style={ui.row}>
+            <Text style={ui.label}>{foodLabels[n]}</Text>
+            <Text style={ui.copy}>
+              {value.known ? `≈ ${fmt(value.value)} ${unit}` : 'Unknown'}
+              {value.known && value.unknown ? ' · known subtotal' : ''}
+              {value.known && doc.yield > 1
+                ? ` · ${fmt(value.value / doc.yield)} ${unit} per serving`
+                : ''}
+            </Text>
+          </View>
+        );
+      })}
+      <SecondaryFoodAmounts total={total} />
+      {doc.assumptions.map((a, i) => (
+        <Notice key={i}>{a}</Notice>
+      ))}
+    </>
+  );
+}
+
 export function LibrarySummary({
   item,
   servings,
@@ -57,7 +98,7 @@ export function LibrarySummary({
     <View style={{ gap: 10 }}>
       <Text style={ui.section}>{item.document.name}</Text>
       <Text style={ui.copy}>
-        Version {item.revision} · {item.document.yield} servings per batch
+        {item.document.meal} · Version {item.revision} · {item.document.yield} servings per batch
       </Text>
       <Text style={ui.label}>{servings} servings</Text>
       {nutrients.map((n) => {
@@ -78,7 +119,8 @@ export function LibrarySummary({
         item.document.ingredients.map((i, index) => (
           <View key={index} style={{ gap: 4 }}>
             <Text style={ui.label}>
-              {i.item.name} · {i.amount} × {i.item.portion}
+              {i.item.name} · {i.amount === 1 ? '' : `${i.amount} × `}
+              {i.item.portion}
             </Text>
             {nutrients.map((n) => (
               <Text style={ui.copy} key={n}>
@@ -151,22 +193,29 @@ export function FoodLibraryScreen({
         path: string,
         body?: unknown,
       ) => Promise<T>,
+      token: string,
+      signal: AbortSignal,
     ) => Promise<void>,
+    timeout = 20000,
   ) {
     if (running.current) return;
     const c = new AbortController();
     running.current = c;
     setBusy(true);
     setError('');
-    const timer = setTimeout(() => c.abort(), 20000);
+    const timer = setTimeout(() => c.abort(), timeout);
     try {
       const t = await token.current();
       if (!live.current || c.signal.aborted) return;
-      await fn(async <T extends LibraryState | LibraryReceipt>(path: string, body?: unknown) => {
-        const v = await libraryRequest<T>(path, body, t, c.signal);
-        if (!live.current || c.signal.aborted) throw Error();
-        return v;
-      });
+      await fn(
+        async <T extends LibraryState | LibraryReceipt>(path: string, body?: unknown) => {
+          const v = await libraryRequest<T>(path, body, t, c.signal);
+          if (!live.current || c.signal.aborted) throw Error();
+          return v;
+        },
+        t,
+        c.signal,
+      );
     } catch (e) {
       if (live.current) {
         if (e instanceof FoodError && e.code === 'session_ended') onSessionEnded?.();
@@ -258,7 +307,14 @@ export function FoodLibraryScreen({
         await received(await r<LibraryReceipt>('/commands', cmd), r);
       } catch (e) {
         if (e instanceof FoodError && e.code !== 'unavailable') {
-          change({ ...next, pending: null });
+          if (e.code === 'food_candidate_changed' && next.recipe && next.document) {
+            change({
+              ...next,
+              pending: null,
+              recipe: { ...next.recipe, estimate: null },
+              document: { ...next.document, ingredients: [], assumptions: [] },
+            });
+          } else change({ ...next, pending: null });
           setBlocked(false);
           if (e.code === 'library_changed') setItems((await r<LibraryState>('')).items);
         }
@@ -280,12 +336,101 @@ export function FoodLibraryScreen({
       }
     });
   }
+  async function estimate(ingredients?: RecipeIngredient[]) {
+    await run(async (_, access, signal) => {
+      const current = ref.current;
+      if (!current.recipe || !current.document || current.pending || storageError) return;
+      const id = ingredients ? operationId() : current.recipe.pending;
+      if (!id || (ingredients && current.recipe.pending)) return;
+      const pending = { ...current, recipe: { ...current.recipe, pending: id } };
+      if (ingredients) {
+        await persist(pending);
+        if (signal.aborted || !live.current) return;
+        change(pending);
+      }
+      const next = { ...current, recipe: { ...current.recipe, pending: null, estimate: null } };
+      const result = await foodRequest<FoodOperation>(
+        ingredients ? '/commands' : `/operations/${id}`,
+        ingredients ? { kind: 'estimateRecipe', operationId: id, ingredients } : undefined,
+        access,
+        signal,
+      ).catch((error) => {
+        if (
+          live.current &&
+          !signal.aborted &&
+          error instanceof FoodError &&
+          ['food_operation_missing', 'food_pending', 'invalid_request', 'adults_only'].includes(
+            error.code,
+          )
+        ) {
+          change(next);
+          if (error.code === 'food_operation_missing')
+            setNotice('No saved estimate was found. You can request a new estimate.');
+        }
+        throw error;
+      });
+      if (signal.aborted || !live.current || result.id !== id) throw new FoodError('unavailable');
+      if (result.status === 'pending') throw new FoodError('food_pending');
+      if (result.status === 'failed') {
+        change(next);
+        throw new FoodError(result.error ?? 'invalid_food');
+      }
+      const input = recipeInputs(current.recipe);
+      const candidate = result.candidate;
+      const doc = candidate?.document;
+      if (
+        !input ||
+        candidate?.intent !== 'planned' ||
+        !doc ||
+        doc.items.length !== input.length ||
+        doc.items.some((item, i) => {
+          const expected = recipePortion(input[i]!);
+          return (
+            item.name !== expected.name ||
+            item.portion !== expected.portion ||
+            item.unit !== expected.unit ||
+            item.quantity !== expected.quantity
+          );
+        })
+      ) {
+        change(next);
+        throw new FoodError('food_candidate_changed');
+      }
+      change({
+        ...next,
+        recipe: { ...next.recipe, estimate: id },
+        document: {
+          ...current.document,
+          ingredients: doc.items.map((item) => ({ item, amount: 1 })),
+          assumptions: doc.assumptions,
+        },
+      });
+    }, 75000);
+  }
   const item = items?.find((i) => i.id === selected),
     doc = draft.document,
     hasDraft = !!doc || !!draft.pending || Object.keys(draft.fields).length > 0;
   const current = draft.editingId ? items?.find((i) => i.id === draft.editingId) : undefined,
     stale = !!current && current.revision !== draft.revision;
-  const disabled = busy || blocked || storageError;
+  const disabled = busy || blocked || storageError || !!draft.recipe?.pending;
+  function createMeal() {
+    change({
+      ...emptyLibraryDraft(),
+      document: {
+        kind: 'meal',
+        name: '',
+        meal: '',
+        yield: 1,
+        defaultServings: 1,
+        ingredients: [],
+        assumptions: [],
+      },
+      recipe: { ingredients: [], pending: null, estimate: null },
+    });
+    setNotice('');
+    setError('');
+    setView('edit');
+  }
   function edit(item?: LibraryItem) {
     if (hasDraft) {
       setError('Resume or discard the current draft first.');
@@ -357,13 +502,23 @@ export function FoodLibraryScreen({
     >
       <Text style={ui.title}>
         {view === 'edit'
-          ? 'Edit recipe.'
+          ? draft.recipe
+            ? 'Create meal.'
+            : 'Edit recipe.'
           : view === 'log'
             ? 'Log servings.'
             : 'Saved meals & recipes.'}
       </Text>
       {!!error && <Notice error>{error}</Notice>}
       {!!notice && <Notice>{notice}</Notice>}
+      {draft.recipe?.pending && (
+        <Action
+          label="Check estimate status"
+          busy={busy}
+          disabled={storageError || busy}
+          onPress={() => void estimate()}
+        />
+      )}
       {storageError && (
         <>
           <Notice error>Couldn’t preserve your draft. Keep this screen open and retry.</Notice>
@@ -430,8 +585,10 @@ export function FoodLibraryScreen({
                   }}
                 />
               )}
+              <Action label="Create meal" disabled={disabled || hasDraft} onPress={createMeal} />
               <Action
-                label="Create recipe"
+                label="Enter recipe manually"
+                secondary
                 disabled={disabled || hasDraft}
                 onPress={() => edit()}
               />
@@ -534,7 +691,43 @@ export function FoodLibraryScreen({
               />
             </>
           )}
-          {view === 'edit' && doc && (
+          {view === 'edit' && doc && draft.recipe && (
+            <RecipeBuilder
+              doc={doc}
+              recipe={draft.recipe}
+              disabled={disabled}
+              yieldText={draft.fields.yield ?? String(doc.yield)}
+              onChange={(document, value) =>
+                change({ ...draft, document, fields: { yield: value } })
+              }
+              onIngredients={(ingredients) => {
+                setError('');
+                change({
+                  ...draft,
+                  recipe: { ingredients, pending: null, estimate: null },
+                  document: { ...doc, ingredients: [], assumptions: [] },
+                });
+              }}
+              onEstimate={(ingredients) => void estimate(ingredients)}
+            >
+              {validLibraryDocument(doc) && <RecipeTotals doc={doc} />}
+              <Action
+                label="Save meal"
+                disabled={disabled || !validLibraryDocument(doc)}
+                onPress={() =>
+                  void submit({
+                    operationId: operationId(),
+                    kind: 'save',
+                    libraryId: null,
+                    expectedRevision: null,
+                    document: doc,
+                    estimateOperation: draft.recipe!.estimate!,
+                  })
+                }
+              />
+            </RecipeBuilder>
+          )}
+          {view === 'edit' && doc && !draft.recipe && (
             <>
               <Text style={ui.copy}>
                 Enter nutrition per listed base portion. Ingredient amounts multiply those values;
@@ -707,7 +900,7 @@ export function FoodLibraryScreen({
             <Action
               label="Discard library draft"
               secondary
-              disabled={busy || blocked}
+              disabled={busy || blocked || !!draft.recipe?.pending}
               onPress={() => {
                 change(emptyLibraryDraft());
                 setView('list');

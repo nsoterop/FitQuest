@@ -125,7 +125,7 @@ export function AccountView({
           <AccountLink label="Weight units" onPress={() => setView('units')} />
           <AccountLink label="Distance units" onPress={() => setView('distance')} />
           <View style={ui.divider} />
-          <AccountLink label="Sharing permission" onPress={() => setView('sharing')} />
+          <AccountLink label="Sharing permission & coaching" onPress={() => setView('sharing')} />
           <View style={ui.divider} />
           <AccountLink label="Sign out" onPress={() => setView('signout')} />
           <View style={ui.divider} />

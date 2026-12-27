@@ -6,6 +6,8 @@ import type { Pool } from 'pg';
 import type { ProfileStore } from '../../features/account/profileStore.js';
 import { foodLibraryStore } from '../../features/nutrition/foodLibraryStore.js';
 import { foodStore } from '../../features/nutrition/foodStore.js';
+import { foodService } from '../../features/nutrition/food.js';
+import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
 import { foodFixture } from './foodFixture.js';
 import { foodTotal } from '../../shared/foodContract.js';
 import {
@@ -45,6 +47,101 @@ export async function verifyFoodLibraryDatabase(
     expectedRevision: null,
     document: { ...libraryFromEntry(foodFixture()), kind: 'recipe', yield: 3 },
   });
+  await t.test(
+    'a recipe estimate can be saved only by its owner with unchanged ingredients, without logging food',
+    async () => {
+      const a = await account(),
+        other = await account();
+      let calls = 0;
+      const provider: OnboardingProvider = {
+        model: 'synthetic',
+        mode: 'test',
+        capMicro: 7000000,
+        cost: () => 10,
+        prepare: () => {
+          throw Error('Unexpected onboarding');
+        },
+        call: async (body) => {
+          calls++;
+          const input = JSON.parse(body);
+          assert.equal(input.store, false);
+          assert.equal(input.text.format.name, 'recipe_estimate_v1');
+          assert.deepEqual(
+            JSON.parse(input.input),
+            ingredients.map((i, j) => ({ index: j + 1, ...i })),
+          );
+          return {
+            proposal: {
+              items: [
+                { index: 1, calories: 200, protein: 10, carbs: 32, fat: 4, fiber: 6, sugar: 1 },
+                { index: 2, calories: 100, protein: 8, carbs: 10, fat: 3, fiber: 0, sugar: 9 },
+              ],
+              assumptions: ['Plain milk'],
+            },
+            usage: { input: 10, output: 10, cached: 0, cacheWrite: 0 },
+          };
+        },
+      };
+      const ingredients = [
+        { name: 'Oats', brand: 'Example', quantity: 50, unit: 'g' },
+        { name: 'Milk', brand: '', quantity: 1, unit: 'cup' },
+      ];
+      const cmd = { kind: 'estimateRecipe', operationId: randomUUID(), ingredients };
+      const app = buildApp(false, {
+        verifyAccount: async () => a,
+        food: foodService(food, provider),
+        library,
+      });
+      const headers = { authorization: 'Bearer synthetic', 'X-FitQuest-Food': '1' };
+      try {
+        const send = () =>
+          app.inject({ method: 'POST', url: '/food/commands', headers, payload: cmd });
+        const response = await send();
+        assert.equal(response.statusCode, 200);
+        const result = response.json();
+        assert.equal(result.status, 'completed');
+        assert.equal(result.candidate.intent, 'planned');
+        assert.deepEqual((await send()).json(), result);
+        assert.equal(calls, 1);
+        assert.equal(result.candidate.document.items[0].name, 'Oats · Example');
+        assert.equal(result.candidate.document.items[1].portion, '1 cup');
+        const doc = {
+          ...libraryFromEntry(result.candidate.document),
+          name: 'Breakfast bowl',
+          meal: 'Breakfast',
+          yield: 2,
+        };
+        const save = {
+          kind: 'save',
+          operationId: randomUUID(),
+          libraryId: null,
+          expectedRevision: null,
+          document: doc,
+          estimateOperation: cmd.operationId,
+        } as const;
+        await assert.rejects(library.command(other, save), { code: 'food_candidate_changed' });
+        await assert.rejects(
+          library.command(a, {
+            ...save,
+            document: { ...doc, ingredients: doc.ingredients.slice(1) },
+          }),
+          { code: 'food_candidate_changed' },
+        );
+        const receipt = await app.inject({
+          method: 'POST',
+          url: '/food-library/commands',
+          headers,
+          payload: save,
+        });
+        assert.equal(receipt.statusCode, 200);
+        assert.deepEqual((await library.read(a)).items[0]!.document, doc);
+        assert.equal((await food.read(a, '2026-10-08', 'UTC')).entries.length, 0);
+        assert.equal(calls, 1);
+      } finally {
+        await app.close();
+      }
+    },
+  );
   await t.test(
     'library fractional servings use full precision; recipe versions preserve historical entries and free accounting',
     async () => {

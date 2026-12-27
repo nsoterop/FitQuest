@@ -1,5 +1,6 @@
 import {
   distancePreferenceCache,
+  progressPreferenceCache,
   fenceProductDrafts,
   weightPreferenceCache,
 } from './productDraftStorage';
@@ -33,6 +34,7 @@ async function clearProductDrafts(id: string) {
     clearNextWeekDraft(id),
     weightPreferenceCache.clear(id),
     distancePreferenceCache.clear(id),
+    progressPreferenceCache.clear(id),
   ]);
 }
 

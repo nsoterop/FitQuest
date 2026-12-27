@@ -19,7 +19,7 @@ import {
 } from '../../../../backend/src/shared/coachingContract';
 import { operationId } from '../onboarding/onboardingApi';
 import { WorkoutMarkdown } from '../training/WorkoutMarkdown';
-import { dateLabel, localToday } from '../training/DocumentTrainingView';
+import { dateLabel } from '../training/DocumentTrainingView';
 import {
   type CoachingLocalDraft,
   privateCoachingDrafts,
@@ -287,8 +287,7 @@ export function CoachingScreen(props: Props) {
       setReady(true);
       setStart((old) => {
         if (old && value?.starts.includes(old)) return old;
-        const today = localToday();
-        return value?.starts.find((date) => date >= today) ?? value?.starts.at(-1);
+        return value?.starts[0];
       });
       const pending = localRef.current.pending;
       const receipt = value?.receipts.find((item) => item.id === pending);

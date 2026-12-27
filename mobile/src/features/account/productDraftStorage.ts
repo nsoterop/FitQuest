@@ -45,3 +45,4 @@ function preferenceCache(prefix: string) {
 }
 export const weightPreferenceCache = preferenceCache('weight-preferences.');
 export const distancePreferenceCache = preferenceCache('distance-preferences.');
+export const progressPreferenceCache = preferenceCache('progress-preferences.');

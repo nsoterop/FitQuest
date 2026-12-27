@@ -1,3 +1,5 @@
+import { progressWorkout } from './progressProjection.js';
+import type { WorkoutProgress } from '../../shared/workoutProgress.js';
 import { strengthSuperset, supersetComponentName } from '../../shared/strengthSuperset.js';
 import { lockAccountData } from '../account/accountResetStore.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -95,6 +97,19 @@ export function journalStore(pool: Pool) {
     }
   }
   return {
+    progress: (a: Account): Promise<WorkoutProgress> =>
+      tx(a, async (c) => {
+        const { rows } = await c.query<Pick<JournalRow, 'document' | 'snapshot'>>(
+          `SELECT document,snapshot FROM fitquest.workout_journals
+        WHERE user_id=$1 AND document->>'outcome' IN ('finished','completed','partial')
+        ORDER BY document->>'performedDate' DESC,created_at DESC,id LIMIT 401`,
+          [a.userId],
+        );
+        return {
+          truncated: rows.length > 400,
+          workouts: rows.slice(0, 400).map((row) => progressWorkout(row.document, row.snapshot)),
+        };
+      }),
     sessionStates: (
       a: Account,
       planId: string,

@@ -1,6 +1,6 @@
 import type { Account } from '../account/auth.js';
 import type { FoodCommand } from '../../shared/foodContract.js';
-import { checkFood } from './foodProvider.js';
+import { checkFood, checkRecipe } from './foodProvider.js';
 import type { FoodStore } from './foodStore.js';
 import type { OnboardingProvider, ProviderResult } from '../../ai/onboardingProvider.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
@@ -50,7 +50,10 @@ export function foodService(
       let error: string | null = result.failure ?? null;
       if (!error)
         try {
-          candidate = checkFood(result.proposal, work.date, work.timeZone);
+          candidate =
+            cmd.kind === 'estimateRecipe'
+              ? checkRecipe(result.proposal, cmd.ingredients, work.date)
+              : checkFood(result.proposal, work.date, work.timeZone);
         } catch {
           error = 'invalid_food';
         }
