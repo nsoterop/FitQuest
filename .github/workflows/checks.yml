@@ -8,18 +8,19 @@ concurrency:
   group: checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  quality:
+  backend:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       CI: 'true'
-      EXPO_OFFLINE: '1'
       ONBOARDING_AI_ENABLED: 'false'
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - &setup-node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -30,25 +31,53 @@ jobs:
             mobile/package-lock.json
       - name: Install locked dependencies
         run: |
-          npm ci --ignore-scripts
           npm ci --prefix backend --ignore-scripts
           npm ci --prefix database --ignore-scripts
-          npm ci --prefix mobile --ignore-scripts
-      - run: npm run format:check
-      - run: npm run lint
-      - run: npm run typecheck
+      - run: npm run typecheck --prefix backend
       - name: Install disposable PostgreSQL tooling
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql
-      - name: Backend and installer tests including real isolated PostgreSQL
-        run: npm run check:database
-      - name: Mobile tests and Expo compatibility
-        run: npm run check --prefix mobile
-      - name: Packaging and publication safety
+      - run: npm run check:database
+      - name: Verify production packaging and publication safety
         run: node --test scripts/*.test.mjs
-      - name: Dependency advisories (only reviewed exceptions allowed)
-        run: npm run audit:dependencies
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      EXPO_OFFLINE: '1'
+      EXPO_NO_DOTENV: '1'
+      ONBOARDING_AI_ENABLED: 'false'
+    steps:
+      - *checkout
+      - *setup-node
+      - run: npm ci --prefix mobile --ignore-scripts
+      - run: npm run check --prefix mobile
+  repository:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      ONBOARDING_AI_ENABLED: 'false'
+    steps:
+      - *checkout
+      - *setup-node
+      - run: npm ci --ignore-scripts
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run audit:dependencies
+  quality:
+    needs: [backend, mobile, repository]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every quality check to succeed
+        run: |
+          test "${{ needs.backend.result }}" = success
+          test "${{ needs.mobile.result }}" = success
+          test "${{ needs.repository.result }}" = success
   secrets:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
