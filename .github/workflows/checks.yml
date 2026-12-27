@@ -52,7 +52,10 @@ jobs:
     steps:
       - *checkout
       - *setup-node
-      - run: npm ci --prefix mobile --ignore-scripts
+      - name: Install mobile and backend dependencies used by mobile tests
+        run: |
+          npm ci --prefix backend --ignore-scripts
+          npm ci --prefix mobile --ignore-scripts
       - run: npm run check --prefix mobile
   repository:
     runs-on: ubuntu-24.04
