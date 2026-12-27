@@ -4889,6 +4889,8 @@ const { NutritionScreen, FoodTrends: _FoodTrends } =
   await import('../src/features/nutrition/NutritionScreen.tsx');
 const { privateFoodDrafts } = await import('../src/features/onboarding/onboardingDraftStorage.ts');
 const { foodWeek } = await import('../../backend/src/shared/foodContract.ts');
+const { libraryFromEntry } = await import('../../backend/src/shared/foodContract.ts');
+const { foodFixture } = await import('../../backend/src/tests/fixtures/foodFixture.ts');
 const foodDay = '2026-10-04';
 function emptyFood() {
   return { dates: foodWeek(foodDay), today: foodDay, entries: [], days: [] };
@@ -4909,6 +4911,65 @@ async function mountFood(extra = {}) {
   });
   return screen;
 }
+test('Log a meal opens the AI composer and can log a saved meal on the selected date without AI', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const item = {
+    id: '66666666-6666-4666-8666-666666666666',
+    revision: 1,
+    document: { ...libraryFromEntry(foodFixture()), name: 'Test lunch' },
+  };
+  const posts = [];
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method === 'GET')
+      return {
+        status: 200,
+        json: async () => (path.endsWith('/food-library') ? { items: [item] } : emptyFood()),
+      };
+    const command = JSON.parse(options.body);
+    posts.push(command);
+    assert.ok(path.endsWith('/food-library/commands'));
+    return {
+      status: 200,
+      json: async () => ({
+        id: command.operationId,
+        libraryId: item.id,
+        entryId: '77777777-7777-4777-8777-777777777777',
+      }),
+    };
+  };
+  const screen = await mountFood();
+  t.after(async () => act(async () => screen.unmount()));
+  const tap = async (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  const diary = renderedTrainingText(screen);
+  assert.match(diary, /Your meals\s*Log a meal/);
+  assert.doesNotMatch(diary, /Tell AI what I ate|Add manually|Enter manually/);
+  await tap('Change diary date');
+  await tap('2026-10-03');
+  await tap('Log a meal');
+  assert.ok(input(screen, 'What I ate'));
+  assert.ok(input(screen, 'Review with AI'));
+  assert.ok(input(screen, 'Enter manually'));
+  await act(async () => input(screen, 'What I ate').props.onChangeText('Unsent description'));
+  await tap('Add from saved meals & recipes');
+  await tap('Back to meal');
+  assert.equal(input(screen, 'What I ate').props.value, 'Unsent description');
+  await tap('Add from saved meals & recipes');
+  await tap('Test lunch · v1');
+  await tap('Log this meal');
+  assert.equal(input(screen, 'Consumed date (YYYY-MM-DD)').props.value, '2026-10-03');
+  assert.equal(posts.length, 0);
+  await tap('Confirm eaten — add to diary');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].kind, 'log');
+  assert.equal(posts[0].date, '2026-10-03');
+  assert.ok(input(screen, 'Log a meal'));
+  assert.equal((await privateFoodDrafts.read('alice')).message, 'Unsent description');
+});
 test('nutrition manual entry preserves unknowns, saves once and past-day trends update without completion writes', async (t) => {
   globalThis.__fitquestSecure.clear();
   const state = emptyFood(),
@@ -4962,7 +5023,8 @@ test('nutrition manual entry preserves unknowns, saves once and past-day trends 
   assert.equal(input(screen, 'Today, 2026-10-04').props.accessibilityState.selected, true);
   await act(async () => press(screen, 'Change diary date'));
   assert.doesNotMatch(text(screen), /Diary date ·|Today · partial logged intake|No food logged/);
-  await act(async () => press(screen, 'Add manually'));
+  await act(async () => press(screen, 'Log a meal'));
+  await act(async () => press(screen, 'Enter manually'));
   for (const [label, value] of [
     ['Meal name', 'Synthetic lunch'],
     ['Food 1', 'Test sandwich'],
@@ -5037,17 +5099,17 @@ test('food lost save response checks existing operation and never reinterprets; 
     throw Error('lost response');
   };
   let screen = await mountFood();
-  await act(async () => press(screen, 'Tell AI what I ate'));
+  await act(async () => press(screen, 'Log a meal'));
   await act(async () => {
     input(screen, 'What I ate').props.onChangeText('I had pasta.');
     await flush();
   });
   await act(async () => press(screen, 'Food diary'));
-  assert.match(text(screen), /Resume food draft/);
+  assert.match(text(screen), /Log a meal/);
   await act(async () => screen.unmount());
   screen = await mountFood();
   t.after(async () => act(async () => screen.unmount()));
-  await act(async () => press(screen, 'Resume food draft'));
+  await act(async () => press(screen, 'Log a meal'));
   assert.equal(input(screen, 'What I ate').props.value, 'I had pasta.');
   await act(async () => {
     press(screen, 'Review with AI');
@@ -5109,9 +5171,9 @@ test('diary opens today while preserving an old draft and keeps its consumed dat
   const screen = await mountFood();
   t.after(async () => act(async () => screen.unmount()));
   assert.match(text(screen), /2026-10-04/);
-  assert.match(text(screen), /Saved food draft/);
+  assert.match(text(screen), /Log a meal/);
   assert.equal((await privateFoodDrafts.read('alice')).date, '2026-10-02');
-  await act(async () => press(screen, 'Resume food draft'));
+  await act(async () => press(screen, 'Log a meal'));
   assert.equal(input(screen, 'What I ate').props.value, 'Synthetic unfinished meal');
   await act(async () => {
     t.mock.timers.setTime(new Date('2026-10-05T04:00:01Z').getTime());
@@ -5163,7 +5225,8 @@ test('historical diary browsing survives foreground and timezone change while ne
   assert.match(text(screen), /2026-10-03/);
   assert.doesNotMatch(text(screen), /America\/Los_Angeles/);
   assert(reads.includes('America/Los_Angeles'));
-  await act(async () => press(screen, 'Add manually'));
+  await act(async () => press(screen, 'Log a meal'));
+  await act(async () => press(screen, 'Enter manually'));
   assert.equal(input(screen, 'Consumed date (YYYY-MM-DD)').props.value, '2026-10-03');
 });
 test('unreadable food draft is preserved through restore failure and retry', async (t) => {
@@ -5183,7 +5246,7 @@ test('unreadable food draft is preserved through restore failure and retry', asy
     await flush();
   });
   assert.deepEqual(globalThis.__fitquestSecure, before);
-  assert.doesNotMatch(text(screen), /Add manually/);
+  assert.doesNotMatch(text(screen), /Log a meal/);
 });
 test('food drafts are cleared with account cleanup and never read under a different account', async () => {
   globalThis.__fitquestSecure.clear();
@@ -5205,8 +5268,6 @@ test('food drafts are cleared with account cleanup and never read under a differ
 });
 
 const { FoodLibraryScreen } = await import('../src/features/nutrition/FoodLibraryScreen.tsx');
-const { libraryFromEntry } = await import('../../backend/src/shared/foodContract.ts');
-const { foodFixture } = await import('../../backend/src/tests/fixtures/foodFixture.ts');
 const { privateLibraryDrafts } =
   await import('../src/features/onboarding/onboardingDraftStorage.ts');
 async function mountLibrary(extra = {}) {
@@ -5285,14 +5346,22 @@ test('meal builder estimates a batch once, recovers the lost reply and saves wit
   await fill('Name', 'Morning bowl');
   await tap('Breakfast');
   await tap('Add ingredient');
-  await fill('Ingredient name 1', 'Oats');
-  await fill('Brand name 1 (optional)', 'Example');
-  await fill('Serving size 1', '50');
+  await fill('Ingredient 1, name', 'Oats');
+  await fill('Ingredient 1, brand name (optional)', 'Example');
+  await fill('Ingredient 1, serving size', '50');
   await tap('Add ingredient');
-  await fill('Ingredient name 2', 'Milk');
+  await fill('Ingredient 2, name', 'Milk');
   await tap('Unit 2: g');
   await tap('cup');
-  await fill('Serving size 2', '0.5');
+  await fill('Ingredient 2, serving size', '0.5');
+  assert.doesNotMatch(
+    renderedTrainingText(screen),
+    /Ingredient name \d|Brand name \d|Serving size \d/,
+  );
+  assert.equal(
+    screen.root.findAllByType('Text').filter((n) => n.props.children === 'Serving size').length,
+    2,
+  );
   await fill('Servings in this recipe', '2');
   assert.equal(posts.length, 0);
   await tap('Estimate nutrition with AI');
@@ -5345,9 +5414,9 @@ test('library preserves editor draft, supplied/unknown nutrients, ingredient sca
   await act(async () => press(screen, 'Enter recipe manually'));
   for (const [key, value] of [
     ['Recipe name', 'Test bowl'],
-    ['Ingredient 1', 'Oats'],
-    ['Base portion 1', '100 g'],
-    ['calories 1 (kcal, optional)', '480'],
+    ['Ingredient 1, Ingredient name', 'Oats'],
+    ['Ingredient 1, Base portion', '100 g'],
+    ['Ingredient 1, Calories (kcal, optional)', '480'],
     ['Batch yield (servings)', '2'],
   ])
     await act(async () => {
@@ -9643,7 +9712,7 @@ test('food interpretation recovers a completed clarification with one status GET
       onSessionEnded: () => ended++,
     });
     t.after(async () => act(async () => screen.unmount()));
-    await act(async () => press(screen, 'Tell AI what I ate'));
+    await act(async () => press(screen, 'Log a meal'));
     await act(async () =>
       input(screen, 'What I ate').props.onChangeText('Synthetic breakfast and lunch.'),
     );
@@ -9807,7 +9876,7 @@ test('food recovery retains the same request after a missing receipt and retries
   };
   const screen = await mountFood({ onSessionEnded: () => ended++ });
   t.after(async () => act(async () => screen.unmount()));
-  await act(async () => press(screen, 'Tell AI what I ate'));
+  await act(async () => press(screen, 'Log a meal'));
   await act(async () => input(screen, 'What I ate').props.onChangeText('Synthetic meal.'));
   await act(async () => {
     press(screen, 'Review with AI');
@@ -9861,7 +9930,7 @@ test('food recovery never accepts another operation receipt and a second confirm
     };
     const screen = await mountFood({ onSessionEnded: () => ended++ });
     t.after(async () => act(async () => screen.unmount()));
-    await act(async () => press(screen, 'Tell AI what I ate'));
+    await act(async () => press(screen, 'Log a meal'));
     await act(async () => input(screen, 'What I ate').props.onChangeText('Synthetic meal.'));
     await act(async () => {
       press(screen, 'Review with AI');

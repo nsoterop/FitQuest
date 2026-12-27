@@ -67,6 +67,7 @@ const fresh = (date: string, zone: string): FoodDraft => ({
 });
 export function FoodField({
   label,
+  accessibilityLabel = label,
   value,
   onChange,
   multiline = false,
@@ -76,6 +77,7 @@ export function FoodField({
 }: {
   children?: ReactNode;
   label: string;
+  accessibilityLabel?: string;
   value: string;
   onChange: (v: string) => void;
   multiline?: boolean;
@@ -96,7 +98,7 @@ export function FoodField({
     >
       <Text style={ui.label}>{label}</Text>
       <TextInput
-        accessibilityLabel={label}
+        accessibilityLabel={accessibilityLabel}
         style={[ui.input, multiline && { minHeight: 105, textAlignVertical: 'top' }]}
         value={value}
         multiline={multiline}
@@ -697,25 +699,9 @@ function AccountNutritionScreen({
   const calories = foodTotal(diaryTotals, 'calories');
   const foodDraftPresent =
     !!draft.message || !!draft.document || !!draft.candidate || !!draft.pending;
-  function start(manual: boolean) {
-    if (foodDraftPresent) {
-      setView(draft.document ? 'review' : 'compose');
-      return;
-    }
-    const d = fresh(date, zone);
-    if (manual)
-      d.document = {
-        name: '',
-        meal: 'Meal',
-        date,
-        time: null,
-        timeZone: zone,
-        servings: 1,
-        items: [blankItem()],
-        assumptions: [],
-      };
-    change(d);
-    setView(manual ? 'manual' : 'compose');
+  function startMeal() {
+    if (!foodDraftPresent) change(fresh(date, zone));
+    setView(draft.document ? 'review' : 'compose');
     setError('');
     setNotice('');
   }
@@ -771,6 +757,16 @@ function AccountNutritionScreen({
         onAccount={onAccount}
         onTab={onTab}
         date={date}
+        backLabel={view === 'compose' ? 'Back to meal' : 'Food diary'}
+        onLogged={
+          view === 'compose'
+            ? () => {
+                setLibrary(false);
+                setView('diary');
+                setNotice('Added to your food diary.');
+              }
+            : undefined
+        }
         sourceEntry={librarySource}
         onBack={() => {
           setLibrary(false);
@@ -945,31 +941,7 @@ function AccountNutritionScreen({
                   />
                   <View style={ui.divider} />
                   <Text style={ui.section}>Your meals</Text>
-                  {foodDraftPresent && (
-                    <>
-                      <Text style={ui.copy}>
-                        Saved food draft · {draft.document?.date ?? draft.date} ·{' '}
-                        {draft.document?.timeZone ?? draft.timeZone}
-                      </Text>
-                      <Action
-                        label="Resume food draft"
-                        secondary
-                        onPress={() => setView(doc ? 'review' : 'compose')}
-                      />
-                    </>
-                  )}
-
-                  <Action
-                    label="Tell AI what I ate"
-                    disabled={busy || blocked}
-                    onPress={() => start(false)}
-                  />
-                  <Action
-                    label="Add manually"
-                    secondary
-                    disabled={busy || blocked}
-                    onPress={() => start(true)}
-                  />
+                  <Action label="Log a meal" disabled={busy || blocked} onPress={startMeal} />
                   {entries.map((e) => (
                     <Pressable
                       key={e.id}
@@ -1042,7 +1014,8 @@ function AccountNutritionScreen({
             <>
               <Text style={ui.title}>What did you eat?</Text>
               <Text style={ui.copy}>
-                Consumed date · {draft.date} · {draft.timeZone}
+                {foodDraftPresent ? 'Saved food draft' : 'Consumed date'} · {draft.date} ·{' '}
+                {draft.timeZone}
               </Text>
               <Text style={ui.copy}>
                 Your message and relevant food conversation are sent to OpenAI. Each send uses the
@@ -1089,8 +1062,19 @@ function AccountNutritionScreen({
                   onPress={() => setView('review')}
                 />
               )}
+              {!draft.editingId && (
+                <Action
+                  label="Add from saved meals & recipes"
+                  secondary
+                  disabled={busy || blocked || !!draft.pending}
+                  onPress={() => {
+                    setLibrarySource(null);
+                    setLibrary(true);
+                  }}
+                />
+              )}
               <Action
-                label="Use manual entry"
+                label="Enter manually"
                 secondary
                 disabled={busy || blocked}
                 onPress={() => {

@@ -98,13 +98,15 @@ export function RecipeBuilder({
             />
           </View>
           <FoodField
-            label={`Ingredient name ${index + 1}`}
+            label="Ingredient name"
+            accessibilityLabel={`Ingredient ${index + 1}, name`}
             value={ingredient.name}
             disabled={disabled}
             onChange={(name) => changeIngredient(index, { name: name.slice(0, 80) })}
           />
           <FoodField
-            label={`Brand name ${index + 1} (optional)`}
+            label="Brand name (optional)"
+            accessibilityLabel={`Ingredient ${index + 1}, brand name (optional)`}
             value={ingredient.brand}
             disabled={disabled}
             onChange={(brand) => changeIngredient(index, { brand: brand.slice(0, 60) })}
@@ -112,7 +114,8 @@ export function RecipeBuilder({
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10 }}>
             <View style={{ flex: 1 }}>
               <FoodField
-                label={`Serving size ${index + 1}`}
+                label="Serving size"
+                accessibilityLabel={`Ingredient ${index + 1}, serving size`}
                 numeric
                 value={ingredient.quantity}
                 disabled={disabled}

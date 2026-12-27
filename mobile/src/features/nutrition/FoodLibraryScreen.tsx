@@ -143,6 +143,8 @@ type Props = {
   onAccount?: () => void;
   onTab: (tab: MainTab) => void;
   onBack: () => void;
+  backLabel?: string;
+  onLogged?: () => void;
   date: string;
   sourceEntry: FoodEntry | null;
 };
@@ -153,6 +155,8 @@ export function FoodLibraryScreen({
   onAccount,
   onTab,
   onBack,
+  backLabel = 'Food diary',
+  onLogged,
   date,
   sourceEntry,
 }: Props) {
@@ -279,6 +283,10 @@ export function FoodLibraryScreen({
     setBlocked(false);
     setSelected(result.libraryId);
     setView('list');
+    if (kind === 'log' && onLogged) {
+      onLogged();
+      return;
+    }
     setNotice(
       kind === 'log'
         ? 'Added to your food diary.'
@@ -454,10 +462,19 @@ export function FoodLibraryScreen({
     });
     setView('edit');
   }
-  function field(label: string, value: string, onChange: (v: string) => void, numeric = false) {
+  function field(
+    label: string,
+    value: string,
+    onChange: (v: string) => void,
+    numeric = false,
+    ingredient?: number,
+  ) {
     return (
       <FoodField
         label={label}
+        accessibilityLabel={
+          ingredient === undefined ? label : `Ingredient ${ingredient + 1}, ${label}`
+        }
         value={value}
         onChange={onChange}
         numeric={numeric}
@@ -496,7 +513,7 @@ export function FoodLibraryScreen({
         if (view === 'list') onBack();
         else setView('list');
       }}
-      backLabel={view === 'list' ? 'Food diary' : 'Library'}
+      backLabel={view === 'list' ? backLabel : 'Library'}
       scrollKey={view}
       footer={<Tabs nutrition value="nutrition" onChange={onTab} />}
     >
@@ -772,45 +789,59 @@ export function FoodLibraryScreen({
                   key={index}
                   style={{ gap: 12, borderTopWidth: 1, borderColor: '#ddd', paddingTop: 18 }}
                 >
-                  {field(`Ingredient ${index + 1}`, ingredient.item.name, (v) => {
-                    const d = structuredClone(doc);
-                    d.ingredients[index]!.item.name = v;
-                    d.ingredients[index]!.item.quantity = null;
-                    d.ingredients[index]!.item.unit = null;
-                    for (const n of foodNutrients)
-                      if (d.ingredients[index]!.item.nutrients[n]?.source === 'estimated')
-                        d.ingredients[index]!.item.nutrients[n] = {
-                          value: null,
-                          source: 'unknown',
-                        };
-                    update(d);
-                  })}
-                  {field(`Base portion ${index + 1}`, ingredient.item.portion, (v) => {
-                    const d = structuredClone(doc);
-                    d.ingredients[index]!.item.portion = v;
-                    d.ingredients[index]!.item.quantity = null;
-                    d.ingredients[index]!.item.unit = null;
-                    for (const n of foodNutrients)
-                      if (d.ingredients[index]!.item.nutrients[n]?.source === 'estimated')
-                        d.ingredients[index]!.item.nutrients[n] = {
-                          value: null,
-                          source: 'unknown',
-                        };
-                    update(d);
-                  })}
+                  <Text style={ui.section}>Ingredient {index + 1}</Text>
                   {field(
-                    `Amount ${index + 1} (× base portion)`,
+                    'Ingredient name',
+                    ingredient.item.name,
+                    (v) => {
+                      const d = structuredClone(doc);
+                      d.ingredients[index]!.item.name = v;
+                      d.ingredients[index]!.item.quantity = null;
+                      d.ingredients[index]!.item.unit = null;
+                      for (const n of foodNutrients)
+                        if (d.ingredients[index]!.item.nutrients[n]?.source === 'estimated')
+                          d.ingredients[index]!.item.nutrients[n] = {
+                            value: null,
+                            source: 'unknown',
+                          };
+                      update(d);
+                    },
+                    false,
+                    index,
+                  )}
+                  {field(
+                    'Base portion',
+                    ingredient.item.portion,
+                    (v) => {
+                      const d = structuredClone(doc);
+                      d.ingredients[index]!.item.portion = v;
+                      d.ingredients[index]!.item.quantity = null;
+                      d.ingredients[index]!.item.unit = null;
+                      for (const n of foodNutrients)
+                        if (d.ingredients[index]!.item.nutrients[n]?.source === 'estimated')
+                          d.ingredients[index]!.item.nutrients[n] = {
+                            value: null,
+                            source: 'unknown',
+                          };
+                      update(d);
+                    },
+                    false,
+                    index,
+                  )}
+                  {field(
+                    'Amount (× base portion)',
                     draft.fields[`${index}.amount`] ?? String(ingredient.amount),
                     (v) =>
                       numeric(`${index}.amount`, v, (d, n) => {
                         d.ingredients[index]!.amount = n;
                       }),
                     true,
+                    index,
                   )}
                   {foodNutrients.map((n) => (
                     <View key={n} style={{ gap: 4 }}>
                       {field(
-                        `${n === 'fiber' || n === 'sugar' ? foodLabels[n] : n} ${index + 1} (${n === 'calories' ? 'kcal' : 'g'}, optional)`,
+                        `${foodLabels[n]} (${n === 'calories' ? 'kcal' : 'g'}, optional)`,
                         draft.fields[`${index}.${n}`] ??
                           (ingredient.item.nutrients[n]?.value == null
                             ? ''
@@ -828,6 +859,7 @@ export function FoodLibraryScreen({
                           });
                         },
                         true,
+                        index,
                       )}
                       <Text style={ui.copy}>
                         {sources[ingredient.item.nutrients[n]?.source ?? 'unknown']}
