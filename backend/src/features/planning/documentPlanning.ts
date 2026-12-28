@@ -17,6 +17,7 @@ import type { PlanningInput } from './planningDomain.js';
 import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
 import { weeklyLimits } from './weeklyPlanning.js';
 import { sessionTimeGuidance } from './sessionTimeGuidance.js';
+import { distanceUnits, durationUnits, targetSides } from '../../shared/exerciseLogging.js';
 const object = (properties: Record<string, unknown>) => ({
   type: 'object',
   additionalProperties: false,
@@ -26,6 +27,27 @@ const object = (properties: Record<string, unknown>) => ({
 const text = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength });
 export const documentWireName = 'document_result_v1';
 const nullableNumber = { anyOf: [{ type: 'number', minimum: 0 }, { type: 'null' }] };
+const measure = {
+  value: { type: 'number', exclusiveMinimum: 0, maximum: 1000000 },
+  max: nullableNumber,
+  unit: { type: 'string', enum: [...distanceUnits, ...durationUnits] },
+};
+const targetSchema = {
+  anyOf: [
+    { type: 'null' },
+    object({
+      kind: { type: 'string', enum: ['distance', 'duration'] },
+      ...measure,
+      side: { type: ['string', 'null'], enum: [...targetSides, null] },
+    }),
+    object({
+      kind: { type: 'string', enum: ['run_walk'] },
+      rounds: { type: 'integer', minimum: 1, maximum: 100 },
+      run: object(measure),
+      walk: object(measure),
+    }),
+  ],
+};
 export const dailyNutritionSchema = object({
   version: { type: 'integer', enum: [1] },
   status: { type: 'string', enum: ['available', 'unavailable'] },
@@ -64,6 +86,7 @@ export const documentSchema = object({
             items: object({
               exercise: text(160),
               prescription: text(1800),
+              target: targetSchema,
               loggingMode: { type: 'string', enum: ['weighted_reps', 'reps', 'completion'] },
               logging: object({
                 version: { type: 'integer', const: 1 },
@@ -136,7 +159,7 @@ const compatibleMetadataSchema = (schema: unknown) =>
     Array.isArray(value) &&
     value.includes('exercise') &&
     value.includes('prescription')
-      ? value.filter((v) => v !== 'logging')
+      ? value.filter((v) => v !== 'logging' && v !== 'target')
       : value,
   );
 const validateResult = new Ajv({ strict: true }).compile<DocumentResult>(
@@ -152,6 +175,8 @@ export function checkDocumentResult(value: unknown, input: PlanningInput): Nutri
     );
   return checkDocument(value.result.plan, input);
 }
+export const targetInstruction =
+  'For each exercise give a structured target for the prescribed work distance or duration. Use the same numbers and units as the readable prescription. Use value for a single amount or range minimum, max only for the upper end of a range, and side only for per-side work. Use mi, km, m, yd or ft for distance and sec, min or hr for duration. For repeated run/walk intervals use run_walk with rounds and the separate run and walk amounts. For repeated timed holds or carries use logging.setCount. Use null for unused fields and null for target when no clear measure applies. Never use pace, rest, elapsed clock slots or the whole session time as an exercise target.';
 export const loggingInstruction =
   'For each exercise row, add loggingMode: weighted_reps for a prescription accurately logged with weight, sets and reps; reps for sets and reps without weight; completion for everything else or ambiguous/composite work. Choose from the actual prescription, not its name alone. For a strength superset, keep each exercise in its own adjacent row with its own sets, reps, and explicitly recommended load if available. Prefix exercise names in each superset with visible labels like A1 and A2, using a different letter for each superset. Keep the grouping and shared rest in the prescription. Keep weight entry available for loadable strength exercises even when no weight is recommended. Leave recommended load unknown unless supported by an athlete-supplied or comparable recorded baseline. Keep genuine timed and ambiguous composite activities completion-only. Omit elapsed-clock slots such as 10–20 min for individual exercises; preserve actual timed doses and recovery.';
 const validate = new Ajv({ strict: true }).compile<NutritionDocumentPlan>(
@@ -190,6 +215,7 @@ export function prepareDocument(provider: OnboardingProvider, input: PlanningInp
     nutritionRequest,
     'Return daily estimated nutrition in the nutrition object: caloriesKcal in kcal, proteinGrams, carbohydrateGrams and fatGrams in grams; version 1. Use status available with values and at most a short rationale or assumptions. If suitable targets cannot be provided, use status unavailable, null nutrient values and a short reason. Do not force numeric advice.',
     loggingInstruction,
+    targetInstruction,
     'Add logging display hints version 1 without changing your exercise choices or arrangement: known setCount, rep/load ranges with explicit units and weight basis, and optional description/technique guidance. Use null for unknown or inapplicable values. Do not infer total versus per-dumbbell/per-hand load when unspecified. Keep essential sets, reps, rest, side, effort and load meaning in the faithful readable prescription; use description for additional technique guidance. Suggestions are prescriptions, never performed results. No separate extraction or repair request is available.',
     ...(input.progress ? [progressRules] : []),
     ...(input.progress && !input.documentReview ? [nextWeekProgressionRules] : []),

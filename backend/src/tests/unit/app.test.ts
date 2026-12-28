@@ -101,6 +101,7 @@ test('logging capability protects v2 writes and reads while preserving v1 journa
           position: 0,
           name: 'Synthetic row',
           prescription: '2 × 8 reps.',
+          target: null,
           mode: 'reps',
           logging: {
             version: 1,
@@ -141,6 +142,7 @@ test('logging capability protects v2 writes and reads while preserving v1 journa
   const legacy = await app.inject({ method: 'GET', url: '/workout-journal/' + j.id, headers });
   assert.equal(legacy.statusCode, 200);
   assert.equal(legacy.json().snapshot.exercises[0].logging, undefined);
+  assert.equal(legacy.json().snapshot.exercises[0].target, undefined);
   assert.equal(j.snapshot.exercises[0]!.logging!.setCount, 2);
   const modernHeaders = { ...headers, 'x-fitquest-logging': '2' };
   const modern = await app.inject({
@@ -149,6 +151,12 @@ test('logging capability protects v2 writes and reads while preserving v1 journa
     headers: modernHeaders,
   });
   assert.equal(modern.json().snapshot.exercises[0].logging.setCount, 2);
+  assert.equal(modern.json().snapshot.exercises[0].target, undefined);
+  const withTargets = await app.inject({
+    url: '/workout-journal/' + j.id,
+    headers: { ...modernHeaders, 'x-fitquest-targets': '1' },
+  });
+  assert.equal(withTargets.json().snapshot.exercises[0].target, null);
   j.document.version = 2;
   const denied = await app.inject({ method: 'GET', url: '/workout-journal/' + j.id, headers });
   assert.equal(denied.statusCode, 409);

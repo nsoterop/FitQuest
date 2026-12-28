@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   legacyExerciseLogging,
   validExerciseLogging,
+  validExerciseTarget,
   weightBasisLabel,
 } from '../../shared/exerciseLogging.js';
 import { legacyLoggingPayload } from '../../features/journal/journalCompatibility.js';
@@ -35,6 +36,28 @@ test('narrow legacy hints preserve rep/load ranges and explicit basis; ambiguous
   assert(
     !validExerciseLogging({ ...hint, load: { min: 20, max: 20, unit: 'lb', basis: 'guessed' } }),
   );
+});
+test('exercise targets preserve explicit measures, ranges and run/walk intervals only', () => {
+  const distance = { kind: 'distance', value: 2, unit: 'mi' };
+  const timed = { kind: 'duration', value: 30, max: 45, unit: 'sec', side: 'leg' };
+  const pair = {
+    kind: 'run_walk',
+    rounds: 6,
+    run: { value: 2, unit: 'min' },
+    walk: { value: 1, unit: 'min' },
+  };
+  for (const target of [distance, timed, pair]) assert(validExerciseTarget(target));
+  for (const target of [
+    { ...distance, value: 0 },
+    { ...distance, value: Infinity },
+    { ...distance, unit: 'min' },
+    { ...timed, max: 20 },
+    { ...timed, side: 'unknown' },
+    { ...pair, rounds: 1.5 },
+    { ...pair, walk: { value: 1, unit: 'mi/hr' } },
+    { ...pair, rest: 2 },
+  ])
+    assert(!validExerciseTarget(target));
 });
 test('legacy metadata transport projection preserves source content without changing saved objects', () => {
   const p = {

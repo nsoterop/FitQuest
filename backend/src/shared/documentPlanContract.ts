@@ -1,5 +1,10 @@
 import { loggingModes, type LoggingMode } from './journalContract.ts';
-import { validExerciseLogging, type ExerciseLogging } from './exerciseLogging.ts';
+import {
+  validExerciseLogging,
+  validExerciseTarget,
+  type ExerciseLogging,
+  type ExerciseTarget,
+} from './exerciseLogging.ts';
 // Versioned display contracts. Legacy prose is never parsed into exercise records.
 export const legacyDocumentPlanVersion = 'document-week-v1' as const;
 export const rowDocumentPlanVersion = 'document-week-v2' as const;
@@ -28,6 +33,7 @@ export type SessionOverview = Omit<DocumentSession, 'workoutMarkdown'>;
 export type ExerciseRow = {
   exercise: string;
   prescription: string;
+  target?: ExerciseTarget | null;
   loggingMode?: LoggingMode;
   logging?: ExerciseLogging;
 };
@@ -216,12 +222,14 @@ export function validSavedDocument(
                       'exercise',
                       'prescription',
                       'loggingMode',
+                      ...(r.target === undefined ? [] : ['target']),
                       ...(r.logging === undefined ? [] : ['logging']),
                     ]
                   : ['exercise', 'prescription'],
               ) &&
               (version !== documentPlanVersion || loggingModes.includes(r.loggingMode!)) &&
               (r.logging === undefined || validExerciseLogging(r.logging)) &&
+              (r.target == null || validExerciseTarget(r.target)) &&
               text(r.exercise, 160) &&
               text(r.prescription, 1800),
           ) &&

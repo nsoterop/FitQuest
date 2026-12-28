@@ -512,6 +512,7 @@ test('workout and journal cards summarize explicit objective doses and preserve 
     {
       exercise: 'Split squat',
       prescription: '3 × 8 per side; rest 30 sec between sides.',
+      target: null,
       expected: '3 × 8 per side',
       loggingMode: 'reps',
       logging: { ...commonHint, setCount: 3, reps: { min: 8, max: 8 } },
@@ -568,6 +569,35 @@ test('workout and journal cards summarize explicit objective doses and preserve 
       prescription: '1 hour 10 minutes on rolling roads.',
       expected: '1 hr 10 min',
     },
+    {
+      exercise: 'Long run',
+      prescription: 'Cover 2 miles at a conversational pace.',
+      expected: '2 miles',
+    },
+    {
+      exercise: 'Steady run',
+      prescription: 'At conversational effort, cover 2 miles.',
+      target: { kind: 'distance', value: 2, unit: 'mi', max: null, side: null },
+      expected: '2 miles',
+    },
+    {
+      exercise: 'Single-leg hold',
+      prescription: 'On each leg, hold for 30–45 seconds.',
+      target: { kind: 'duration', value: 30, max: 45, unit: 'sec', side: 'leg' },
+      logging: { ...commonHint, setCount: 3 },
+      expected: '3 × 30–45 sec per leg',
+    },
+    {
+      exercise: 'Run intervals',
+      prescription: 'Alternate 2 minutes running with 1 minute walking for 6 rounds.',
+      target: {
+        kind: 'run_walk',
+        rounds: 6,
+        run: { value: 2, unit: 'min', max: null },
+        walk: { value: 1, unit: 'min', max: null },
+      },
+      expected: '6 × (2 min run + 1 min walk)',
+    },
   ];
   const rows = examples.map(({ expected, runTarget, ...row }) => ({
     loggingMode: 'completion',
@@ -586,6 +616,7 @@ test('workout and journal cards summarize explicit objective doses and preserve 
     position,
     name: row.exercise,
     prescription: row.prescription,
+    ...(row.target === undefined ? {} : { target: row.target }),
     mode: row.loggingMode,
     ...(row.logging ? { logging: row.logging } : {}),
   }));
@@ -602,6 +633,9 @@ test('workout and journal cards summarize explicit objective doses and preserve 
   t.after(async () => act(async () => journal.unmount()));
   const runNames = new Set([
     'Long easy run',
+    'Long run',
+    'Steady run',
+    'Run intervals',
     'Recovery jog',
     'Run / walk intervals',
     'Easy trail run',
@@ -622,7 +656,7 @@ test('workout and journal cards summarize explicit objective doses and preserve 
     for (const scenario of [examples[2], examples[8]]) {
       assert((await exerciseInfoText(screen, scenario.exercise)).includes(scenario.prescription));
     }
-    for (const scenario of [examples[0], examples[5]]) {
+    for (const scenario of [examples[0], examples[5], examples.at(-4), examples.at(-3)]) {
       assert(
         (
           await exerciseInfoText(screen, screen === journal ? j.document.title : scenario.exercise)

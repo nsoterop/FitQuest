@@ -120,16 +120,13 @@ export function buildApp(
     }
     const journalRequest = request.url.startsWith('/workout-journal');
     const legacyLogging = request.headers['x-fitquest-logging'] !== '2';
+    const hideTargets =
+      (journalRequest || request.url.startsWith('/training')) &&
+      (legacyLogging || request.headers['x-fitquest-targets'] !== '1');
     const hideSwaps = journalRequest && request.headers['x-fitquest-swap'] !== '1';
     const hideRun = journalRequest && request.headers['x-fitquest-run'] !== '1';
     const hidePerformedAt = journalRequest && request.headers['x-fitquest-workout-date'] !== '1';
-    if (
-      !hideSwaps &&
-      !hideRun &&
-      !hidePerformedAt &&
-      (!legacyLogging || (!journalRequest && !request.url.startsWith('/training')))
-    )
-      return payload;
+    if (!hideSwaps && !hideRun && !hidePerformedAt && !hideTargets) return payload;
     const value = JSON.parse(payload);
     if (
       (legacyLogging && journalRequest && value?.document?.version === 2) ||
@@ -145,7 +142,7 @@ export function buildApp(
       if (value?.document) delete value.document.performedAt;
       if (Array.isArray(value?.items)) for (const item of value.items) delete item.performedAt;
     }
-    return JSON.stringify(legacyLogging ? legacyLoggingPayload(value) : value);
+    return JSON.stringify(hideTargets ? legacyLoggingPayload(value, legacyLogging) : value);
   });
 
   const textField = { type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' };

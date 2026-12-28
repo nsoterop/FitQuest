@@ -293,6 +293,7 @@ export function journalStore(pool: Pool) {
                   position: i,
                   name: e.exercise,
                   prescription: e.prescription,
+                  ...(e.target === undefined ? {} : { target: e.target }),
                   mode: e.loggingMode ?? 'completion',
                   ...(e.logging ? { logging: e.logging } : {}),
                 })),

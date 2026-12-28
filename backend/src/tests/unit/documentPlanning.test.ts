@@ -103,9 +103,15 @@ test('document validates only display structure, dates and bounds; arbitrary act
   const wire = structuredClone(p);
   for (const day of wire.days)
     for (const session of day.sessions)
-      for (const row of session.exercises)
+      for (const row of session.exercises) {
+        row.target = null;
         row.logging = { version: 1, setCount: null, reps: null, load: null, description: null };
+      }
+  const run = wire.days[0]!.sessions[0]!.exercises[0]!;
+  run.prescription = 'Cover 2 miles at a conversational pace.';
+  run.target = { kind: 'distance', value: 2, unit: 'mi', max: null, side: null };
   assert(new Ajv({ strict: true }).compile(documentSchema)(wire));
+  assert.deepEqual(checkDocument(wire, input), wire);
   assert.deepEqual(checkDocument(p, input), p);
   const overview = documentOverview(p);
   assert(validDocumentOverview(overview, dates, 'document-week-v4'));
@@ -382,6 +388,7 @@ test('formatting is the only prompt change; coaching prefix and legacy work rema
   assert.deepEqual(Object.keys(rowSchema.items.properties), [
     'exercise',
     'prescription',
+    'target',
     'loggingMode',
     'logging',
   ]);
@@ -389,6 +396,7 @@ test('formatting is the only prompt change; coaching prefix and legacy work rema
   assert.deepEqual(rowSchema.items.required, [
     'exercise',
     'prescription',
+    'target',
     'loggingMode',
     'logging',
   ]);
@@ -467,8 +475,10 @@ test('versioned outcomes are bounded, explicit, and never masquerade as a saved 
   const plan = documentFixture(dates);
   for (const day of plan.days)
     for (const session of day.sessions)
-      for (const row of session.exercises)
+      for (const row of session.exercises) {
+        row.target = null;
         row.logging = { version: 1, setCount: null, reps: null, load: null, description: null };
+      }
   const ok = { version: 1, result: { kind: 'plan', plan } };
   assert(validate(ok));
   assert.deepEqual(checkDocumentResult(ok, input), plan);

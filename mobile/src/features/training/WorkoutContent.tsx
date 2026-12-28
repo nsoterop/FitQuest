@@ -70,7 +70,7 @@ export function WorkoutContent({
             description={row.logging?.description}
           />
         </View>
-        <ExercisePrescription prescription={row.prescription} hint={hint} />
+        <ExercisePrescription prescription={row.prescription} target={row.target} hint={hint} />
       </View>
     );
   }

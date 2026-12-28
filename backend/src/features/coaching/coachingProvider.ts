@@ -6,10 +6,22 @@ import {
   type CoachingMessage,
 } from '../../shared/coachingContract.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
-import { checkDocument, documentSchema, loggingInstruction } from '../planning/documentPlanning.js';
+import {
+  checkDocument,
+  documentSchema,
+  loggingInstruction,
+  targetInstruction,
+} from '../planning/documentPlanning.js';
 import { checkedSummary, summaryCategories } from '../planning/trainingSummary.js';
 import { athleteDataPolicy } from '../../ai/athleteDataPolicy.js';
 import { sessionTimeGuidance } from '../planning/sessionTimeGuidance.js';
+import type { ExerciseTarget } from '../../shared/exerciseLogging.js';
+
+function targetNumbers(target: ExerciseTarget) {
+  return target.kind === 'run_walk'
+    ? [target.rounds, target.run.value, target.run.max, target.walk.value, target.walk.max]
+    : [target.value, target.max];
+}
 
 function object(properties: Record<string, unknown>) {
   return {
@@ -225,6 +237,7 @@ export function prepareCoaching(
               : []),
             'Preserve stated session timing and durations. In the availability facts, retain explicit duration targets and time limits from the user reports, including whether it applies per session or per day and whether requested warm-ups or cooldowns count toward it. If workoutExtras is provided, retain the chosen treatment where applicable. More specific user instructions take precedence.',
             loggingInstruction,
+            targetInstruction,
             'Separately summarize user-reported constraints in facts, covering goals, availability, equipment, experience and limitations. Mark facts model_inference when summarized from reports and unknown when missing. Do not assume or invent facts.',
           ].join('\n'),
           text: { format: { type: 'json_schema', name: coachingFormatName, schema, strict: true } },
@@ -319,6 +332,7 @@ export function formattedCoachingWeek(
     throw new OnboardingError(422, 'coaching_session_mismatch');
   const original = normalized(source.text);
   const sourceNumbers = new Set(numbers(source.text));
+  const sourceAmounts = new Set([...sourceNumbers].map(Number));
   if (
     !week.days.some((day) => day.sessions.length) ||
     week.days.some((day) =>
@@ -329,7 +343,11 @@ export function formattedCoachingWeek(
               !original.includes(
                 normalized(exercise.exercise).replace(/^[a-z][1-4](?:[.):]|\s+·)?\s+(?=\S)/i, ''),
               )) ||
-            numbers(exercise.prescription).some((value) => !sourceNumbers.has(value)),
+            numbers(exercise.prescription).some((value) => !sourceNumbers.has(value)) ||
+            (exercise.target &&
+              targetNumbers(exercise.target).some(
+                (value) => value != null && !sourceAmounts.has(value),
+              )),
         ),
       ),
     )

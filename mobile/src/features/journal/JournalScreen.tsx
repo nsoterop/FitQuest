@@ -588,6 +588,7 @@ function JournalEditor({
       <ExercisePrescription
         key={row.id}
         prescription={row.prescription}
+        target={row.target}
         hint={loggingFor(journal, row.id)}
         runTarget={{
           name: !runOnly || plannedRunRows.length > 1 ? exerciseDisplayName(row.name) : undefined,
@@ -792,6 +793,7 @@ function JournalEditor({
         ) : (
           <ExercisePrescription
             prescription={original?.prescription}
+            target={original?.target}
             hint={loggingFor(draft.journal!, r.id, r)}
           />
         )}

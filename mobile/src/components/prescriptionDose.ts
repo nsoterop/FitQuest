@@ -10,7 +10,7 @@ const dose = new RegExp(
 );
 const count = /^(\d{1,2})\s*(?:[×x]\s*|(?:sets?|rounds?|intervals?)\s*(?:of\b|[×x:])\s*)/i;
 const action =
-  /^(?:(?:run|jog|walk|swim|bike|cycle|ride|row|hike|hold|carry|sprint|skip)\s+(?:(?:easy|steady)\s+)?(?:for\s+)?|(?:work|distance|duration)\s*:\s*)/i;
+  /^(?:(?:run|jog|walk|swim|bike|cycle|ride|row|hike|hold|carry|sprint|skip|cover)\s+(?:(?:easy|steady)\s+)?(?:for\s+)?|(?:work|distance|duration)\s*:\s*)/i;
 const clockLabel =
   /^(?:\[|\()?\s*(?:\d{1,3}:\d{2}\s*[–—-]\s*\d{1,3}:\d{2}|(?:minutes?|mins?)\s+\d{1,3}\s*[–—-]\s*\d{1,3}|\d{1,3}\s*[–—-]\s*\d{1,3}\s*(?:minutes?|mins?))\s*(?:\]|\))?\s*[:·–—-]\s*/i;
 

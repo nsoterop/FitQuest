@@ -748,6 +748,7 @@ export async function trainingRequest(
         ...accountRequestHeaders(token),
         'Content-Type': 'application/json',
         'X-FitQuest-Logging': '2',
+        'X-FitQuest-Targets': '1',
       },
       ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
     });

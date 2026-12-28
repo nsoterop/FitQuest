@@ -63,6 +63,7 @@ export async function journalRequest<
       headers: {
         ...accountRequestHeaders(token),
         'X-FitQuest-Logging': '2',
+        'X-FitQuest-Targets': '1',
         'X-FitQuest-Swap': '1',
         'X-FitQuest-Run': '1',
         'X-FitQuest-Workout-Date': '1',

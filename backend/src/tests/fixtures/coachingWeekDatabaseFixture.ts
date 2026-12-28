@@ -354,6 +354,8 @@ Respond only with the weekly plan template proposal that we alter week by week a
           assert.equal(typeof wire.instructions, 'string');
           assert.doesNotMatch(wire.instructions, /Never combine questions and a plan/);
           assert.match(wire.instructions, /Never replan/);
+          assert.match(wire.instructions, /structured target/);
+          const target = { kind: 'duration', value: 20, unit: 'min', max: null, side: null };
           assert.match(
             wire.instructions,
             /retain explicit duration targets and time limits from the user reports/,
@@ -375,6 +377,7 @@ Respond only with the weekly plan template proposal that we alter week by week a
               {
                 exercise,
                 prescription,
+                target: exercise === 'Easy run' ? target : null,
                 loggingMode: exercise === 'Step-up' ? 'reps' : 'completion',
               },
             ],
@@ -397,6 +400,12 @@ Respond only with the weekly plan template proposal that we alter week by week a
             },
           };
           const merged = structuredClone(formatted);
+          const invented = structuredClone(formatted);
+          invented.week.days[0]!.sessions[0]!.exercises[0]!.target!.value = 43;
+          assert.throws(
+            () => formattedCoachingWeek(invented, { dates, text: weekText }, sessionsByDay),
+            { code: 'invalid_coaching_week' },
+          );
           const [first, second] = merged.week.days[0]!.sessions;
           merged.week.days[0]!.sessions = [
             {
@@ -600,8 +609,10 @@ Respond only with the weekly plan template proposal that we alter week by week a
           })
         ).json().draft;
         assert.ok(saved.savedPlanId, saved.receipts.at(-1)?.error);
-        const getTraining = () =>
-          app.inject({ url: '/training', headers: { ...headers, 'x-fitquest-logging': '2' } });
+        const loggingHeaders = { ...headers, 'x-fitquest-logging': '2' };
+        const targetHeaders = { ...loggingHeaders, 'x-fitquest-targets': '1' };
+        const getTraining = (requestHeaders: Record<string, string> = targetHeaders) =>
+          app.inject({ url: '/training', headers: requestHeaders });
         const training = (await getTraining()).json();
         assert.equal(training.plans[0].reviewState, 'draft');
         assert.equal(training.plans[0].documentPlan, null);
@@ -616,6 +627,16 @@ Respond only with the weekly plan template proposal that we alter week by week a
         assert.equal(accepted.statusCode, 200);
         const tracked = (await getTraining()).json().plans[0];
         assert.equal(tracked.reviewState, 'accepted');
+        const easyRun = tracked.documentPlan.days[0].sessions[0].exercises[0];
+        assert.deepEqual(easyRun.target, {
+          kind: 'duration',
+          value: 20,
+          unit: 'min',
+          max: null,
+          side: null,
+        });
+        const older = (await getTraining(loggingHeaders)).json().plans[0].documentPlan;
+        assert.equal(older.days[0].sessions[0].exercises[0].target, undefined);
         assert.deepEqual(
           tracked.documentPlan.days[0].sessions.map((s: { title: string }) => s.title),
           sessionsByDay[0],
@@ -626,7 +647,7 @@ Respond only with the weekly plan template proposal that we alter week by week a
         );
         assert.equal(tracked.documentPlan.days[1].sessions[0].optional, true);
         assert.equal(tracked.documentPlan.days[2].sessions.length, 0);
-        const journalHeaders = { ...headers, 'x-fitquest-logging': '2' };
+        const journalHeaders = targetHeaders;
         const opened = await app.inject({
           method: 'POST',
           url: '/workout-journal/commands',
@@ -649,6 +670,28 @@ Respond only with the weekly plan template proposal that we alter week by week a
         assert.equal(entry.statusCode, 200);
         assert.equal(entry.json().snapshot.source.sessionIndex, 1);
         assert.match(JSON.stringify(entry.json().snapshot), /Step-up/);
+        const runLog = await app.inject({
+          method: 'POST',
+          url: '/workout-journal/commands',
+          headers: journalHeaders,
+          payload: {
+            operationId: randomUUID(),
+            kind: 'begin',
+            source: { planId: saved.savedPlanId, revision: 1, date: dates[0], sessionIndex: 0 },
+            repeat: false,
+            title: 'Fixture',
+            performedDate: new Date().toISOString().slice(0, 10),
+            timeZone: 'UTC',
+          },
+        });
+        assert.equal(runLog.statusCode, 200);
+        const url = '/workout-journal/' + runLog.json().journalId;
+        const run = (await app.inject({ url, headers: journalHeaders })).json();
+        assert.deepEqual(run.snapshot.exercises[0].target, easyRun.target);
+        assert.equal(run.document.run ?? null, null);
+        const oldRun = (await app.inject({ url, headers: loggingHeaders })).json();
+        assert.equal(oldRun.snapshot.exercises[0].target, undefined);
+        assert.equal(oldRun.snapshot.session.exercises[0].target, undefined);
         const source = (
           await owner.query(
             'SELECT coaching_source FROM fitquest.training_summaries WHERE user_id=$1',

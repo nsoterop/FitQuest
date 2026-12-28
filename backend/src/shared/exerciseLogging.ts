@@ -1,5 +1,17 @@
 // Optional versioned display hints. Prescriptions remain the authoritative readable source.
 export type NumberRange = { min: number; max: number };
+export const distanceUnits = ['mi', 'km', 'm', 'yd', 'ft'] as const;
+export const durationUnits = ['sec', 'min', 'hr'] as const;
+export const targetSides = ['side', 'arm', 'leg', 'hand'] as const;
+type Measure = {
+  value: number;
+  max?: number | null;
+  unit: (typeof distanceUnits)[number] | (typeof durationUnits)[number];
+};
+export type ExerciseTarget =
+  | (Measure & { kind: 'distance' | 'duration'; side?: (typeof targetSides)[number] | null })
+  | { kind: 'run_walk'; rounds: number; run: Measure; walk: Measure };
+
 export const weightBases = [
   'per_dumbbell',
   'per_hand',
@@ -30,6 +42,34 @@ const range = (v: NumberRange, integer = false) =>
   v.max >= v.min &&
   v.max <= 1000000 &&
   (!integer || (Number.isInteger(v.min) && Number.isInteger(v.max)));
+function validMeasure(value: Measure, extra: string[] = []) {
+  return (
+    !!value &&
+    keys(value, ['value', 'unit', ...(value.max === undefined ? [] : ['max']), ...extra]) &&
+    value.value > 0 &&
+    range({ min: value.value, max: value.max ?? value.value }) &&
+    [...distanceUnits, ...durationUnits].includes(value.unit)
+  );
+}
+export function validExerciseTarget(value: unknown): value is ExerciseTarget {
+  const target = value as ExerciseTarget;
+  if (!target) return false;
+  if (target.kind === 'run_walk')
+    return (
+      keys(target, ['kind', 'rounds', 'run', 'walk']) &&
+      Number.isInteger(target.rounds) &&
+      target.rounds >= 1 &&
+      target.rounds <= 100 &&
+      validMeasure(target.run) &&
+      validMeasure(target.walk)
+    );
+  return (
+    validMeasure(target, target.side === undefined ? ['kind'] : ['kind', 'side']) &&
+    (target.side == null || targetSides.includes(target.side)) &&
+    ((target.kind === 'distance' && distanceUnits.some((unit) => unit === target.unit)) ||
+      (target.kind === 'duration' && durationUnits.some((unit) => unit === target.unit)))
+  );
+}
 export function validExerciseLogging(v: unknown): v is ExerciseLogging {
   const m = v as ExerciseLogging;
   return (

@@ -1,5 +1,10 @@
 import { foodDate, foodId, foodToday } from './foodContract.ts';
-import { validExerciseLogging, type ExerciseLogging } from './exerciseLogging.ts';
+import {
+  validExerciseLogging,
+  validExerciseTarget,
+  type ExerciseLogging,
+  type ExerciseTarget,
+} from './exerciseLogging.ts';
 export const loggingModes = ['weighted_reps', 'reps', 'completion'] as const;
 export type LoggingMode = (typeof loggingModes)[number];
 export type JournalSource = {
@@ -59,6 +64,7 @@ export type JournalSnapshot = {
     position: number;
     name: string;
     prescription: string;
+    target?: ExerciseTarget | null;
     mode: LoggingMode;
     logging?: ExerciseLogging;
   }[];
@@ -362,6 +368,7 @@ export function validJournal(v: unknown): v is Journal {
         foodId(e.id) &&
         text(e.name, 160) &&
         text(e.prescription, 1800) &&
+        (e.target == null || validExerciseTarget(e.target)) &&
         loggingModes.includes(e.mode) &&
         (e.logging === undefined || validExerciseLogging(e.logging)),
     ) &&
