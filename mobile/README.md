@@ -46,6 +46,6 @@ Mobile imports only the nine platform-neutral TypeScript modules in [backend/src
 
 ## Evidence and limits
 
-[Screen provenance](../docs/reference/screenshots.md), [mobile branding](../docs/reference/icons.md) and [known limitations](../docs/reference/architecture.md#known-limitations) distinguish mocks, synthetic native rendering, artifact inspection and owner-reported use. Two unresolved upstream tooling advisories retain time-limited CI exceptions in [security guidance](../SECURITY.md).
+[Screen provenance](../docs/reference/screenshots.md), [mobile branding](../docs/reference/icons.md) and [known limitations](../docs/reference/architecture.md#known-limitations) distinguish mocks, synthetic native rendering, artifact inspection and owner-reported use. The current mobile lockfile passes the dependency audit with zero findings. [Security guidance](../SECURITY.md)
 
 The existing [Expo MIT attribution](LICENSE), root [project license](../LICENSE) and dependency notices remain unchanged. Earlier [mobile release notes in Git](https://github.com/nsoterop/FitQuest/blob/a297e2d/docs/history/mobile-release-notes-2026-10-10.md) are historical evidence, not current commands or release authority.

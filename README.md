@@ -45,20 +45,17 @@ Sunday scheduling runs inside the existing production API process rather than a 
 
 ## Develop and verify
 
-Use Node **24.21.0** (`.nvmrc`), npm, and PostgreSQL server/client tools on macOS or Linux. From the repository root:
+Use Node **24.21.0** (`.nvmrc`), npm, and PostgreSQL server/client tools and [Gitleaks 8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) on macOS or Linux. From the repository root:
 
 ```sh
 npm ci --ignore-scripts
 npm ci --prefix backend --ignore-scripts
 npm ci --prefix database --ignore-scripts
 npm ci --prefix mobile --ignore-scripts
-npm run check
-npm run check:database
-npm run check --prefix mobile
-npm run audit:dependencies
+npm run verify
 ```
 
-These checks use mocks and a disposable local database, without production credentials or paid AI. `check:database` refuses an occupied test port and stops its own cluster. Without it, the ordinary test command skips database suites. See [development checks](docs/guides/development.md) for details.
+Verification uses mocks, a disposable local database, four registry audits and redacted Git secret scans. It requires no production credentials or paid AI. See [development checks](docs/guides/development.md) for details.
 
 To run the application, follow [API configuration and fresh setup](backend/README.md) and [mobile setup](mobile/README.md). Environment examples contain placeholders; no hosted access or AI allowance is provisioned automatically. Keep owner-managed servers separate from temporary tests.
 
@@ -66,7 +63,7 @@ To run the application, follow [API configuration and fresh setup](backend/READM
 
 The October 10 standalone-preview checkpoint passed 160 mobile tests, types/Expo compatibility, formatting/lint, repository packaging/publication checks and full CI including isolated PostgreSQL. See [exact-source CI](https://github.com/nsoterop/FitQuest/actions/runs/38087183717) and [dated release evidence](docs/archive/releases/2026-10-10.md#main-integration-and-standalone-personal-preview). Mocked tests, synthetic native checks and artifact inspection establish their stated scope, not coaching quality.
 
-Two upstream mobile-tooling advisories remain: `braces` and `node-forge`. CI permits only their reviewed ranges through November 9, 2026; these are exceptions, not fixes. Affected-node counts differ by dated dependency checkpoint. See [security guidance](SECURITY.md) and [dependency evidence](docs/archive/audits/publication-safety-2026-10-09.md#dependency-triage).
+The four lockfiles pass the dependency audit with zero findings. See [security guidance](SECURITY.md) and [historical dependency evidence](docs/archive/audits/publication-safety-2026-10-09.md#dependency-triage).
 
 The owner reports installing the standalone preview and seeing prior saved data without another sign-in. Full Mac-off cold launch, comprehensive saved-data/layout acceptance, VoiceOver, a real Sunday dispatch and live coaching quality remain unverified. Earlier header/tab text overlap was followed by tested 1.3× brand/tab scaling at 320 points and accessibility-large text; that does not establish complete accessibility coverage. Public signup needs suitable email delivery. Historical Actions logs/artifacts and a confidential vulnerability-reporting channel still need review; scoped source publication is not exhaustive security clearance. See [known limitations](docs/reference/architecture.md#known-limitations).
 

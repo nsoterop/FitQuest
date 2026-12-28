@@ -12,7 +12,11 @@
     "test": "npm test --prefix backend && npm test --prefix database && npm test --prefix mobile && node --test scripts/*.test.mjs",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
     "check:database": "node scripts/check-database.mjs",
-    "audit:dependencies": "node scripts/audit-dependencies.mjs"
+    "audit:dependencies": "node scripts/audit-dependencies.mjs",
+    "check:secrets": "export PATH=\"$PATH:$PWD/.cache/fitquest-tools\" && gitleaks git . --log-opts='--all --full-history' --redact=100 --no-banner && gitleaks git . --staged --redact=100 --no-banner && gitleaks git . --pre-commit --redact=100 --no-banner",
+    "verify:checks": "npm run format:check && npm run lint && npm run typecheck --prefix backend && npm run check:database && CI=1 EXPO_OFFLINE=1 EXPO_NO_DOTENV=1 npm run check --prefix mobile && node --test scripts/*.test.mjs && npm run audit:dependencies",
+    "verify": "npm run check:secrets && npm run verify:checks",
+    "release": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

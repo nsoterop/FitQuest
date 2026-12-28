@@ -30,7 +30,7 @@ Prescriptions and actual records remain separate. Journals retain source snapsho
 
 Next-week context uses original intake, an accepted baseline and actual history only with explicit OpenAI-sharing permission. It includes up to 64 ending-week journals, 16 older matching-name sessions from the preceding 56 days, and 14 eligible weight measurements. Recent overflow or oversized context fails before dispatch; omitted older history is flagged. Matching names do not prove comparable equipment/units/loads. [Historical context evidence](../archive/verification/2026-10-09/next-week/README.md).
 
-Every provider dispatch uses one permanent ledger with $7 lifetime and $0.25 cumulative evaluation caps, reservations and settled/uncertain liabilities. These are independent of application-content retention. No automatic paid retry, grader, repair or hidden extraction call is used. The additional account-policy quotas are implemented but remain disabled by owner choice; the pre-auth burst guard and existing global caps remain separate. [Security implementation record](security.md).
+Every provider dispatch uses one permanent ledger with a $7 shared lifetime cap and a $0.50 cumulative evaluation sublimit. Reservations and settled or uncertain liabilities survive application-content retention. The monthly allowance remains local. The older optional account quotas stay disabled. The app forbids automatic paid retries, graders and repairs. [Security implementation and status](security.md).
 
 ## Weekly scheduling
 
@@ -52,7 +52,7 @@ The owner reports installing the preview after deleting the prior app and seeing
 
 - Full Mac-off cold launch, comprehensive saved-data/layout acceptance, actual VoiceOver, a real enrolled Sunday dispatch and live coaching quality remain unverified. Mocks, simulator fixtures, offline exports and IPA inspection cover their stated scope only.
 - Earlier large-text header/navigation overlap was followed by 1.3× brand/tab scaling and synthetic 320-point/accessibility-large rendering checks. Page content still scales. This is not complete device/text-size accessibility coverage; large picker typography can still wrap. [Branding checks](../archive/verification/2026-10-10/branding/README.md).
-- `braces` and `node-forge` retain unresolved mobile-tooling advisories with exact reviewed CI exceptions expiring November 9, 2026. [Dependency assessment](../archive/audits/publication-safety-2026-10-09.md#dependency-triage).
+- The current lockfiles pass the dependency audit without exceptions. [Historical dependency assessment](../archive/audits/publication-safety-2026-10-09.md#dependency-triage).
 - Supabase's default Auth email sender is restricted; public signup requires appropriate email delivery. [Official SMTP guidance](https://supabase.com/docs/guides/auth/auth-smtp). Hosted delivery settings were not changed/reverified for this docs task.
 - Actual hosted proxy/client-IP topology and independent semantic model resistance are not established by source tests. [Security limits](security.md#verification-and-residual-limits).
 - Historical Actions logs/artifacts and the confidential vulnerability-reporting channel still need public-release review. Private-source CI is not blanket publication clearance. [Security policy](../../SECURITY.md).
