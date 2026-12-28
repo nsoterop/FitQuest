@@ -141,16 +141,46 @@ test('document validates only display structure, dates and bounds; arbitrary act
 
 test('new-week requests carry progression guidance and unchanged baseline; saved-week reviews and initial plans do not', async () => {
   const baseline = documentFixture(dates),
-    baselineBefore = structuredClone(baseline),
     upcomingDates = dates.map((date) =>
       new Date(Date.parse(date + 'T12:00:00Z') + 7 * 86400000).toISOString().slice(0, 10),
     ),
+    goal = 'Improve athleticism and strength',
+    equipment = 'Dumbbells, barbell and gym machines',
+    session = baseline.days[0]!.sessions[0]!,
+    exercises = ['Leg press', 'Machine chest press'].map((exercise) => ({
+      exercise,
+      prescription: '3 × 8 at a controlled effort',
+      loggingMode: 'weighted_reps' as const,
+    }));
+  session.exercises = exercises;
+  const baselineBefore = structuredClone(baseline),
     progress = {
       acceptedBaseline: { dates, timeZone: 'America/New_York', plan: baseline },
-      endingWeek: [],
+      endingWeek: [
+        {
+          actual: {
+            date: dates[0],
+            outcome: 'finished',
+            notes: 'Only machines were available during travel this week.',
+            results: exercises.map(({ exercise, loggingMode }, index) => ({
+              name: exercise,
+              mode: loggingMode,
+              groups: [{ sets: 3, reps: 8, weight: index ? 50 : 140, unit: 'lb' }],
+            })),
+          },
+        },
+      ],
       changes: '',
     },
-    upcoming = { ...input, dates: upcomingDates, progress };
+    upcoming = {
+      ...input,
+      summary: intakeSummary({
+        version: 1,
+        answers: [goal, answers[1]!, equipment, ...answers.slice(3)],
+      }),
+      dates: upcomingDates,
+      progress,
+    };
   let calls = 0;
   const provider = openAIProvider(
     {
@@ -167,11 +197,18 @@ test('new-week requests carry progression guidance and unchanged baseline; saved
       const wire = JSON.parse(String(options!.body));
       assert(wire.instructions.includes(nextWeekProgressionRules));
       assert(wire.instructions.includes(progressRules));
-      assert.match(wire.instructions, /Prioritize continuity and comparable core lifts/);
+      assert.match(wire.instructions, /Choose exercises for their contribution to the goals/);
+      assert.match(wire.instructions, /replace choices that served only a temporary constraint/);
+      assert.match(wire.instructions, /include suitable free-weight work/);
       assert.match(wire.instructions, /Compare confirmed sets, reps and recorded load/);
-      assert.match(wire.instructions, /Variation is optional/);
-      assert.deepEqual(JSON.parse(wire.input).progress, progress);
-      assert.deepEqual(JSON.parse(wire.input).dates, upcomingDates);
+      assert.match(wire.instructions, /Never transfer a machine load to a free weight/);
+      assert.match(wire.instructions, /Without a comparable baseline.*leave the load unknown/);
+      assert.doesNotMatch(wire.instructions, /Prioritize continuity|Variation is optional/);
+      const data = JSON.parse(wire.input);
+      assert.equal(data.answers.goals, goal);
+      assert.equal(data.answers.equipment, equipment);
+      assert.deepEqual(data.progress, progress);
+      assert.deepEqual(data.dates, upcomingDates);
       assert.equal(wire.model, 'gpt-6.1-sol');
       assert.deepEqual(wire.reasoning, { effort: 'low' });
       return new Response(
@@ -209,6 +246,15 @@ test('new-week requests carry progression guidance and unchanged baseline; saved
       cacheWrite: 0,
     }),
   );
+  const restricted = JSON.parse(
+    prepareDocument(provider, {
+      ...upcoming,
+      progress: { ...progress, changes: 'Only machines available next week.' },
+    }).body,
+  );
+  assert.match(restricted.instructions, /progress.changes taking precedence for this week/);
+  assert.match(restricted.instructions, /Respect any current equipment restrictions/);
+  assert.equal(JSON.parse(restricted.input).progress.changes, 'Only machines available next week.');
   const revised = JSON.parse(
     prepareDocument(provider, {
       ...upcoming,
