@@ -1,8 +1,8 @@
 import { preserveSecondaryNutrients, sameFoodPortion } from './foodCompatibility.js';
-import { lockAccountData } from '../account/accountResetStore.js';
+import { accountTransaction } from '../account/accountTransaction.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
 import type { Account } from '../account/auth.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
 import { foodId, foodToday, foodNutrients } from '../../shared/foodContract.js';
@@ -36,31 +36,7 @@ const receipt = (r: LibraryReceiptRow): LibraryReceipt => ({
   entryId: r.entry_id,
 });
 export function foodLibraryStore(pool: Pool) {
-  async function tx<T>(a: Account, fn: (c: PoolClient) => Promise<T>) {
-    const c = await pool.connect();
-    try {
-      await c.query('BEGIN');
-      await c.query("SELECT set_config('fitquest.user_id',$1,true)", [a.userId]);
-      if (
-        !(
-          await c.query('SELECT fitquest.onboarding_session_guard($1,$2) AS active', [
-            a.sessionId,
-            a.userId,
-          ])
-        ).rows[0]?.active
-      )
-        fail('session_ended', 401);
-      await lockAccountData(c, a);
-      const result = await fn(c);
-      await c.query('COMMIT');
-      return result;
-    } catch (e) {
-      await c.query('ROLLBACK').catch(() => {});
-      throw e;
-    } finally {
-      c.release();
-    }
-  }
+  const tx = accountTransaction(pool);
   return {
     read: (a: Account): Promise<LibraryState> =>
       tx(a, async (c) => ({

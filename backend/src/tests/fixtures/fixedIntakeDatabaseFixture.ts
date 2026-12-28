@@ -263,7 +263,7 @@ export async function verifyFixedIntakeDatabase(
       assert.equal((await plans.read(b)).plans.length, 0);
       await assert.rejects(planner.generate(b, r, async () => true));
       // Simulate a settled response rejected by the previous comma-heading adapter.
-      lastText = lastText.replace(/^## (\w+)$/gm, (line, day) => {
+      lastText = lastText.replace(/^## (\w+)$/gm, (_line, day) => {
         const date = plan.dates.find(
           (d: string) =>
             new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' }).format(

@@ -1,7 +1,7 @@
 import { lockAccountData } from '../account/accountResetStore.js';
 import { reserveAI } from '../../ai/allowance.js';
 import { scheduledDates } from '../weekly-planning/weeklySchedule.js';
-import { weeklyScheduleVersion } from '../../shared/weeklyScheduleContract.js';
+import { scheduleSettings, disableConsentSchedule } from '../weekly-planning/scheduleSettings.js';
 import {
   captureProgress,
   nextWeekDates,
@@ -41,6 +41,7 @@ import {
   completeActivities,
   completePlanVersion,
 } from './completePlanning.js';
+import { acceptPlan } from './acceptPlan.js';
 import { recordPlanDiagnostic } from './planDiagnosticStore.js';
 import { planOverview, type PlanResponse } from '../../shared/completePlanContract.js';
 import { intakeAnswers } from '../onboarding/fixedIntake.js';
@@ -292,6 +293,48 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
       historyConsent: permissions?.history_consent ?? null,
     };
   }
+  async function generationJob(
+    c: PoolClient,
+    a: Account,
+    plan: ClaimPlanRow,
+    r: GenerationRequest | ReviewRequest,
+    existingPlan: ClaimPlanRow['document_plan'] | ClaimPlanRow['complete_plan'],
+    checkpoint = false,
+  ) {
+    const review = 'feedback' in r;
+    const target = review ? `review:${r.planRevision}` : 'week',
+      feedback = review ? r.feedback : null;
+    const hash = feedback === null ? null : createHash('sha256').update(feedback).digest('hex');
+    const job = (
+      await c.query(
+        'SELECT * FROM fitquest.training_generations WHERE user_id=$1 AND plan_id=$2 AND target=$3 FOR UPDATE',
+        [a.userId, plan.id, target],
+      )
+    ).rows[0];
+    if (job?.status === 'completed') {
+      if (review && job.feedback_hash !== hash) throw new OnboardingError(409, 'plan_changed');
+      return;
+    }
+    if (review && (plan.review_revision !== r.planRevision || !existingPlan))
+      throw new OnboardingError(409, 'plan_changed');
+    if (!review && existingPlan) return;
+    // A checkpoint resumes the pending outline and validates its lease in claimComplete.
+    if (!checkpoint) {
+      if (
+        (
+          await c.query(
+            "SELECT 1 FROM fitquest.training_generations WHERE user_id=$1 AND plan_id=$2 AND status='pending'",
+            [a.userId, plan.id],
+          )
+        ).rowCount
+      )
+        return;
+      if (job && (job.status !== 'failed' || r.retryAttempt !== job.attempt_id)) return;
+      if (!job && r.retryAttempt) throw new OnboardingError(409, 'retry_unavailable');
+    }
+    return { target, feedback, hash, job };
+  }
+
   async function claimDocument(
     c: PoolClient,
     a: Account,
@@ -310,33 +353,9 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
       throw new OnboardingError(409, 'summary_changed');
     if (!review && (r.target !== 'week' || r.confirmOutline))
       throw new OnboardingError(409, 'review_unavailable');
-    const target = review ? `review:${r.planRevision}` : 'week',
-      feedback = review ? r.feedback : null;
-    const hash = feedback === null ? null : createHash('sha256').update(feedback).digest('hex');
-    const job = (
-      await c.query(
-        'SELECT * FROM fitquest.training_generations WHERE user_id=$1 AND plan_id=$2 AND target=$3 FOR UPDATE',
-        [a.userId, plan.id, target],
-      )
-    ).rows[0];
-    if (job?.status === 'completed') {
-      if (review && job.feedback_hash !== hash) throw new OnboardingError(409, 'plan_changed');
-      return;
-    }
-    if (review && (plan.review_revision !== r.planRevision || !plan.document_plan))
-      throw new OnboardingError(409, 'plan_changed');
-    if (!review && plan.document_plan) return;
-    if (
-      (
-        await c.query(
-          "SELECT 1 FROM fitquest.training_generations WHERE user_id=$1 AND plan_id=$2 AND status='pending'",
-          [a.userId, plan.id],
-        )
-      ).rowCount
-    )
-      return;
-    if (job && (job.status !== 'failed' || r.retryAttempt !== job.attempt_id)) return;
-    if (!job && r.retryAttempt) throw new OnboardingError(409, 'retry_unavailable');
+    const generation = await generationJob(c, a, plan, r, plan.document_plan);
+    if (!generation) return;
+    const { target, feedback, hash, job } = generation;
     if (!hasPlanningConsent(p.planning_consent))
       throw new OnboardingError(409, 'planning_consent_required');
     if (plan.week_start && !hasHistoryConsent(p.history_consent))
@@ -462,22 +481,9 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
       ((r as GenerationRequest).target !== 'week' || (r as GenerationRequest).confirmOutline)
     )
       throw new OnboardingError(409, 'review_unavailable');
-    const target = review ? `review:${r.planRevision}` : 'week',
-      feedback = review ? r.feedback : null;
-    const hash = feedback === null ? null : createHash('sha256').update(feedback).digest('hex');
-    const job = (
-      await c.query(
-        'SELECT * FROM fitquest.training_generations WHERE user_id=$1 AND plan_id=$2 AND target=$3 FOR UPDATE',
-        [a.userId, plan.id, target],
-      )
-    ).rows[0];
-    if (job?.status === 'completed') {
-      if (review && job.feedback_hash !== hash) throw new OnboardingError(409, 'plan_changed');
-      return;
-    }
-    if (review && (plan.review_revision !== r.planRevision || !plan.complete_plan))
-      throw new OnboardingError(409, 'plan_changed');
-    if (!review && plan.complete_plan) return;
+    const generation = await generationJob(c, a, plan, r, plan.complete_plan, !!checkpoint);
+    if (!generation) return;
+    const { target, feedback, hash, job } = generation;
     if (checkpoint) {
       const w = checkpoint.work;
       if (
@@ -499,18 +505,6 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
         );
         return;
       }
-    } else {
-      if (
-        (
-          await c.query(
-            "SELECT 1 FROM fitquest.training_generations WHERE user_id=$1 AND plan_id=$2 AND status='pending'",
-            [a.userId, plan.id],
-          )
-        ).rowCount
-      )
-        return;
-      if (job && (job.status !== 'failed' || r.retryAttempt !== job.attempt_id)) return;
-      if (!job && r.retryAttempt) throw new OnboardingError(409, 'retry_unavailable');
     }
     const reusable =
       job?.complete_stage === 'workouts' &&
@@ -591,83 +585,16 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
       };
   }
 
-  async function enrollAutomatic(c: PoolClient, a: Account, reenable = false) {
-    const p = await profile(c, a);
-    if (
-      !hasRecurringPlanningConsent(p.planning_consent) ||
-      !hasRecurringHistoryConsent(p.history_consent)
-    )
-      return;
-    const s = (
-      await c.query(
-        "SELECT time_zone,to_jsonb(s)->'coaching_source' AS coaching_source FROM fitquest.training_summaries s WHERE user_id=$1",
-        [a.userId],
-      )
-    ).rows[0];
-    if (
-      !s ||
-      !(
-        await c.query(
-          'SELECT 1 FROM fitquest.training_plans WHERE user_id=$1 AND jsonb_array_length(document_history)>0 LIMIT 1',
-          [a.userId],
-        )
-      ).rowCount
-    )
-      return;
-    if (s.coaching_source && (await coachingPermission(c, a)) === undefined) return;
-    await c.query(
-      `INSERT INTO fitquest.weekly_schedules(user_id,enabled,revision,time_zone,enabled_at,auto_enrolled) VALUES($1,true,1,$2,$3,true)
-      ON CONFLICT(user_id) ${reenable ? `DO UPDATE SET enabled=true,revision=weekly_schedules.revision+1,time_zone=EXCLUDED.time_zone,enabled_at=EXCLUDED.enabled_at,auto_enrolled=true,error_code=NULL WHERE weekly_schedules.enabled OR weekly_schedules.auto_enrolled` : 'DO NOTHING'}`,
-      [a.userId, s.time_zone, clock()],
-    );
-  }
+  const { enrollAutomatic, updateSchedule } = scheduleSettings({
+    summary,
+    profile,
+    coachingPermission,
+    clock,
+  });
   return {
     schedule: (a: Account, r: { version: string; enabled: boolean; expectedRevision: number }) =>
       tx(a, async (c) => {
-        if (
-          r.version !== weeklyScheduleVersion ||
-          typeof r.enabled !== 'boolean' ||
-          !Number.isSafeInteger(r.expectedRevision) ||
-          r.expectedRevision < 0
-        )
-          throw new OnboardingError(400, 'invalid_request');
-        const old = (
-          await c.query('SELECT * FROM fitquest.weekly_schedules WHERE user_id=$1', [a.userId])
-        ).rows[0];
-        if (Number(old?.revision ?? 0) !== r.expectedRevision)
-          throw new OnboardingError(409, 'consent_changed');
-        let zone = old?.time_zone ?? 'UTC';
-        if (r.enabled) {
-          const s = await summary(c, a),
-            p = await profile(c, a);
-          zone = s.time_zone;
-          if (!hasPlanningConsent(p.planning_consent))
-            throw new OnboardingError(409, 'planning_consent_required');
-          if (!hasHistoryConsent(p.history_consent))
-            throw new OnboardingError(409, 'history_consent_required');
-          if (s.coaching_source) {
-            if (!hasRecurringPlanningConsent(p.planning_consent))
-              throw new OnboardingError(409, 'planning_consent_required');
-            if (!hasRecurringHistoryConsent(p.history_consent))
-              throw new OnboardingError(409, 'history_consent_required');
-            if ((await coachingPermission(c, a)) === undefined)
-              throw new OnboardingError(409, 'coaching_consent_required');
-          }
-          if (
-            !(
-              await c.query(
-                'SELECT 1 FROM fitquest.training_plans WHERE user_id=$1 AND jsonb_array_length(document_history)>0 LIMIT 1',
-                [a.userId],
-              )
-            ).rowCount
-          )
-            throw new OnboardingError(409, 'accepted_week_required');
-        }
-        await c.query(
-          `INSERT INTO fitquest.weekly_schedules(user_id,enabled,revision,time_zone,enabled_at) VALUES($1,$2,1,$3,$4)
-        ON CONFLICT(user_id) DO UPDATE SET enabled=EXCLUDED.enabled,revision=weekly_schedules.revision+1,time_zone=EXCLUDED.time_zone,auto_enrolled=false,enabled_at=CASE WHEN EXCLUDED.enabled THEN EXCLUDED.enabled_at ELSE weekly_schedules.enabled_at END`,
-          [a.userId, r.enabled, zone, clock()],
-        );
+        await updateSchedule(c, a, r);
         return view(c, a);
       }),
     claimScheduled: (a: Account, provider?: OnboardingProvider) =>
@@ -821,10 +748,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
           a.userId,
           JSON.stringify(consent),
         ]);
-        await c.query(
-          "UPDATE fitquest.weekly_schedules SET enabled=false,revision=revision+1 WHERE user_id=$1 AND enabled AND (auto_enrolled OR EXISTS (SELECT 1 FROM fitquest.training_summaries s WHERE s.user_id=$1 AND jsonb_typeof(to_jsonb(s)->'coaching_source')='object'))",
-          [a.userId],
-        );
+        await disableConsentSchedule(c, a);
         return view(c, a);
       }),
     ensureNextWeek: (a: Account, r: { operationId: string; changes: string }, now = new Date()) =>
@@ -947,11 +871,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
             JSON.stringify(history),
           ]);
         }
-        if (!request.granted || !recurring)
-          await c.query(
-            "UPDATE fitquest.weekly_schedules SET enabled=false,revision=revision+1 WHERE user_id=$1 AND enabled AND (auto_enrolled OR EXISTS (SELECT 1 FROM fitquest.training_summaries s WHERE s.user_id=$1 AND jsonb_typeof(to_jsonb(s)->'coaching_source')='object'))",
-            [a.userId],
-          );
+        if (!request.granted || !recurring) await disableConsentSchedule(c, a);
         else if (recurring) await enrollAutomatic(c, a, true);
         return view(c, a);
       }),
@@ -1060,89 +980,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
     accept: (a: Account, r: PlanVersion) =>
       tx(a, async (c) => {
         await recover(c, a);
-        const p = (
-          await c.query(
-            'SELECT * FROM fitquest.training_plans WHERE user_id=$1 AND id=$2 FOR UPDATE',
-            [a.userId, r.planId],
-          )
-        ).rows[0];
-        if (!p) throw new OnboardingError(404, 'not_found');
-        const s = await summary(c, a);
-        if (p.review_revision !== r.planRevision) throw new OnboardingError(409, 'plan_changed');
-        if (
-          p.week_start
-            ? p.summary_revision !== r.summaryRevision
-            : s.revision !== r.summaryRevision || p.summary_revision !== s.revision
-        )
-          throw new OnboardingError(409, 'summary_changed');
-        if (
-          (
-            await c.query(
-              "SELECT 1 FROM fitquest.training_generations WHERE user_id=$1 AND plan_id=$2 AND status='pending'",
-              [a.userId, r.planId],
-            )
-          ).rowCount
-        )
-          throw new OnboardingError(409, 'review_pending');
-        if (isDocumentVersion(p.schema_version)) {
-          if (!p.document_plan || !p.review_revision)
-            throw new OnboardingError(409, 'review_unavailable');
-          if (p.review_state !== 'accepted')
-            await c.query(
-              "UPDATE fitquest.training_plans SET review_state='accepted',accepted_at=now(),document_history=document_history||jsonb_build_array(jsonb_build_object('schemaVersion',schema_version,'revision',review_revision,'acceptedAt',now(),'plan',document_plan)) WHERE user_id=$1 AND id=$2",
-              [a.userId, r.planId],
-            );
-          await c.query(
-            "UPDATE fitquest.training_generations SET feedback=NULL WHERE user_id=$1 AND plan_id=$2 AND status<>'pending'",
-            [a.userId, r.planId],
-          );
-          await enrollAutomatic(c, a);
-          return view(c, a);
-        }
-        if (p.schema_version === completePlanVersion) {
-          if (!p.complete_plan || !p.review_revision)
-            throw new OnboardingError(409, 'review_unavailable');
-          await c.query(
-            "UPDATE fitquest.training_plans SET review_state='accepted',accepted_at=coalesce(accepted_at,now()) WHERE user_id=$1 AND id=$2",
-            [a.userId, r.planId],
-          );
-          await c.query(
-            "UPDATE fitquest.training_generations SET feedback=NULL WHERE user_id=$1 AND plan_id=$2 AND status<>'pending'",
-            [a.userId, r.planId],
-          );
-          return view(c, a);
-        }
-        if (
-          p.review_state === 'legacy' ||
-          !p.review_revision ||
-          p.review_context ||
-          !p.outline ||
-          p.outline.clarification ||
-          p.outline.coverage.length
-        )
-          throw new OnboardingError(409, 'review_unavailable');
-        const days = (
-          await c.query(
-            'SELECT date::text,detail FROM fitquest.training_days WHERE user_id=$1 AND plan_id=$2',
-            [a.userId, r.planId],
-          )
-        ).rows;
-        if (
-          !p.dates.every((date: string) =>
-            days.some(
-              (d) => d.date === date && !d.detail.clarification && !d.detail.coverage.length,
-            ),
-          )
-        )
-          throw new OnboardingError(409, 'review_unavailable');
-        await c.query(
-          "UPDATE fitquest.training_plans SET review_state='accepted' WHERE user_id=$1 AND id=$2",
-          [a.userId, r.planId],
-        );
-        await c.query(
-          "UPDATE fitquest.training_generations SET feedback=NULL WHERE user_id=$1 AND plan_id=$2 AND status<>'pending'",
-          [a.userId, r.planId],
-        );
+        await acceptPlan(c, a, r, summary, enrollAutomatic);
         return view(c, a);
       }),
     claimReview: (

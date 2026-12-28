@@ -165,7 +165,7 @@ export function checkRecipe(
   if (!validFoodCandidate(candidate)) throw new OnboardingError(422, 'invalid_food');
   return candidate;
 }
-export function checkFood(value: unknown, date: string, timeZone: string): FoodCandidate {
+export function checkFood(value: unknown, timeZone: string): FoodCandidate {
   if (!validate(value) || !validFoodCandidate(value))
     throw new OnboardingError(422, 'invalid_food');
   if (

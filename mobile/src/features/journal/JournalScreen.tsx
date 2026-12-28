@@ -8,7 +8,7 @@ import {
 import { useDistanceUnits } from '../account/DistanceUnitPreference';
 import { deviceZone, displayJournalDate, useJournalZone } from './journalDate';
 import { useWeightUnits } from '../account/WeightUnitPreference';
-import { weightNumber, weightLabel, type WeightUnit } from '../account/weightUnits';
+import { weightNumber, type WeightUnit } from '../account/weightUnits';
 import { ExercisePrescription, exerciseDisplayName } from '../../components/ExercisePrescription';
 import { Icon } from '../../components/Icon';
 import { ExerciseInfo } from '../../components/ExerciseInfo';
@@ -40,13 +40,14 @@ import { progressName } from '../../../../backend/src/shared/workoutProgress';
 import {
   editableJournal,
   loggingFor,
-  journalWeightHeading,
   emptySet,
   restoreJournalDraft,
   finishVisibleSets,
 } from './journalSets';
 import { acknowledgeJournal, journalProjection, journalSourceKey } from './journalEdits';
 import { JournalRun } from './JournalRun';
+import { JournalConflict, SavedRun } from './JournalDisplay';
+import { reapplyJournalDraft, selectJournalDraft } from './journalRecovery';
 import {
   emptyRun,
   isRunField,
@@ -54,7 +55,6 @@ import {
   isRunCompletion,
   projectRun,
   runInputs,
-  runTotalsLabel,
   type RunField,
 } from './runEdits';
 type Access = {
@@ -202,15 +202,7 @@ function JournalEditor({
       try {
         const all = await privateJournalDrafts.list(userId);
         if (!active) return;
-        const foundRaw = draftKey
-          ? all.find((d) => d.key === draftKey)
-          : journalId
-            ? all.find((d) => d.journal?.id === journalId)
-            : !repeat && source
-              ? all
-                  .filter((d) => journalSourceKey(d.source) === journalSourceKey(source))
-                  .sort((a, b) => b.savedAt - a.savedAt)[0]
-              : undefined;
+        const foundRaw = selectJournalDraft(all, { draftKey, journalId, repeat, source });
         const found = foundRaw ? restoreJournalDraft(foundRaw, operationId) : undefined;
         if (found) {
           if (found !== foundRaw) await persist(found);
@@ -687,42 +679,9 @@ function JournalEditor({
     setSwapping(null);
   }
   function reapply() {
-    if (!draft?.document || !latest) return;
-    const document = structuredClone(draft.document);
-    const prepared = editableJournal(latest, operationId);
-    const localRun = document.run ? projectRun(document.run, draft.fields) : null;
-    const baseRun = draft.baseline?.run ?? emptyRun;
-    const editedRun = localRun?.run ?? emptyRun;
-    const keepRun =
-      !!localRun?.invalid.length ||
-      editedRun.distance !== baseRun.distance ||
-      editedRun.elapsedSeconds !== baseRun.elapsedSeconds ||
-      editedRun.unit !== baseRun.unit ||
-      editedRun.recorded !== baseRun.recorded;
-    const fields = { ...draft.fields };
-    if (!keepRun) {
-      for (const key of Object.keys(fields)) if (isRunField(key)) delete fields[key];
-      if (prepared.run === undefined) delete document.run;
-      else document.run = prepared.run;
-    }
-    for (const r of prepared.results) {
-      const mine = document.results.find((x) => x.id === r.id);
-      if (!mine) document.results.push(r);
-      else {
-        if (r.swap && !mine.swap) mine.swap = r.swap;
-        for (const g of r.groups) if (!mine.groups.some((x) => x.id === g.id)) mine.groups.push(g);
-      }
-    }
-    const next = {
-      ...draft,
-      journal: latest,
-      baseline: prepared,
-      document,
-      fields,
-      pending: null,
-      dirty: true,
-      conflicted: false,
-    };
+    if (!draft || !latest) return;
+    const next = reapplyJournalDraft(draft, latest, operationId);
+    if (!next) return;
     paint(next);
     setEditable(true);
     setLatest(null);
@@ -1054,38 +1013,13 @@ function JournalEditor({
         <Action label="Retry saved request" busy={busy} onPress={() => void transmit(draft)} />
       )}
       {latest && (
-        <>
-          <Notice title="Saved version">
-            Revision {latest.revision} · {latest.document.outcome} ·{' '}
-            {displayJournalDate(latest.document, zone)}
-            {'\n'}Notes: {latest.document.notes || 'None'}
-            {latest.document.run &&
-              `\nRun summary: ${runTotalsLabel(latest.document.run, distanceUnit)}`}
-          </Notice>
-          {latest.document.results.map((r) => (
-            <Text key={r.id} style={ui.copy}>
-              {performedExercise(r)}:{' '}
-              {r.mode === 'completion'
-                ? r.completed === null
-                  ? 'Not logged'
-                  : r.completed
-                    ? 'Completed'
-                    : 'Not reported completed'
-                : r.groups
-                    .filter((g) => !g.removed)
-                    .map(
-                      (g) =>
-                        `${g.weight === null ? '—' : weightNumber(g.weight, g.unit, unit)} ${weightLabel(unit)} · ${g.sets ?? '—'} sets · ${g.reps ?? '—'} reps`,
-                    )
-                    .join('; ')}
-              {r.mode === 'weighted_reps' &&
-              journalWeightHeading(loggingFor(latest, r.id)) !== 'Weight'
-                ? ` · Prescribed basis: ${journalWeightHeading(loggingFor(latest, r.id))}`
-                : ''}
-            </Text>
-          ))}
-          <Action label="Keep my edits on this version" secondary onPress={reapply} />
-        </>
+        <JournalConflict
+          latest={latest}
+          zone={zone}
+          unit={unit}
+          distanceUnit={distanceUnit}
+          reapply={reapply}
+        />
       )}
       {doc && draft && (
         <>
@@ -1167,17 +1101,12 @@ function JournalEditor({
           ) : hasRun &&
             (plannedRunRows.length > 0 ||
               (savedRun && (savedRun.distance !== null || savedRun.elapsedSeconds !== null))) ? (
-            <View style={{ gap: 4 }}>
-              {!runOnly && (
-                <Text accessibilityRole="header" style={ui.section}>
-                  Run summary
-                </Text>
-              )}
-              {!runOnly && runTargets}
-              {savedRun && (savedRun.distance !== null || savedRun.elapsedSeconds !== null) && (
-                <Text style={ui.copy}>{runTotalsLabel(savedRun, distanceUnit)}</Text>
-              )}
-            </View>
+            <SavedRun
+              runOnly={runOnly}
+              runTargets={runTargets}
+              savedRun={savedRun}
+              distanceUnit={distanceUnit}
+            />
           ) : null}
           {runRows
             .filter((r) => !!r.notes || r.completed === true)

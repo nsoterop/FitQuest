@@ -164,11 +164,10 @@ test('bounded food candidates retain hypothetical intent, question and unknown p
   assert(!request.body.includes('userId'));
   const result = await provider.call(request.body, new AbortController().signal);
   assert.equal(calls, 1);
-  assert.equal(checkFood(result.proposal, input.date, input.timeZone).intent, 'planned');
+  assert.equal(checkFood(result.proposal, input.timeZone).intent, 'planned');
   assert.equal(
     checkFood(
       { intent: 'unclear', question: 'How much did you eat?', document: null },
-      input.date,
       input.timeZone,
     ).document,
     null,
@@ -176,7 +175,6 @@ test('bounded food candidates retain hypothetical intent, question and unknown p
   assert.throws(() =>
     checkFood(
       { intent: 'consumed', question: null, document: { ...foodFixture(), date: '2026-10-10' } },
-      input.date,
       input.timeZone,
     ),
   );

@@ -54,14 +54,6 @@ export function planOverview(plan: WeeklyPlan): PlanOverview {
     catalogGaps: plan.catalogGaps,
   };
 }
-export const targetRange = (t: Target): Range =>
-  t.kind === 'repetitions'
-    ? t.reps
-    : t.kind === 'duration'
-      ? t.seconds
-      : t.kind === 'distance'
-        ? t.distance
-        : t.count;
 export const distanceMeters = (value: number, unit: 'mi' | 'km' | 'm' | 'yd') =>
   value * { mi: 1609.344, km: 1000, m: 1, yd: 0.9144 }[unit];
 export const recoveryCount = (b: WorkoutBlock) =>

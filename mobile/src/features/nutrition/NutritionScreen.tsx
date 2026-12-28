@@ -3,17 +3,13 @@ import { nutritionTargetRequest, TrainingError } from '../training/trainingApi';
 import type { AcceptedNutrition } from '../../../../backend/src/shared/documentPlanContract';
 import { FoodLibraryScreen } from './FoodLibraryScreen';
 import { SavedMealPicker } from './SavedMealPicker';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Keyboard, Pressable, Text, View } from 'react-native';
 import { Action, Page, Notice, ui, colors, type MainTab } from '../../components/Design';
-import { useConversationScroll } from '../../components/ConversationScrollView';
 import {
-  foodItemTotal,
   foodToday,
   foodTotal,
-  foodAverage,
   nutrients,
-  secondaryNutrients,
   foodNutrients,
   validFoodDocument,
   type FoodDocument,
@@ -22,30 +18,29 @@ import {
   type FoodOperation,
   type FoodState,
   type FoodEntry,
-  type FoodNutrient,
 } from '../../../../backend/src/shared/foodContract';
 import { foodRequest, FoodError, foodMessage } from './foodApi';
-import { privateFoodDrafts } from '../onboarding/onboardingDraftStorage';
-import type { FoodDraft } from './foodDraft';
+import { freshFoodDraft, useFoodDraft } from './useFoodDraft';
 import { operationId } from '../onboarding/onboardingApi';
 import { Tabs } from '../../components/Design';
-export const foodLabels = {
-  calories: 'Calories',
-  protein: 'Protein',
-  carbs: 'Carbs',
-  fat: 'Fat',
-  fiber: 'Fiber',
-  sugar: 'Total sugar',
-};
-const labels = foodLabels;
-const unit = (n: FoodNutrient) => (n === 'calories' ? 'kcal' : 'g');
-const number = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 1 });
-const source = {
-  supplied: 'Your label / supplied',
-  estimated: 'AI estimate',
-  user_estimated: 'Your estimate',
-  unknown: 'Unknown',
-};
+import {
+  FoodField,
+  FoodSummary,
+  FoodTrends,
+  SecondaryFoodAmounts,
+  foodLabels as labels,
+  foodNumber as number,
+  foodSource as source,
+  foodUnit as unit,
+} from './FoodDisplay';
+export {
+  FoodField,
+  FoodSummary,
+  FoodTrends,
+  SecondaryFoodAmounts,
+  foodLabels,
+} from './FoodDisplay';
+
 const blankItem = (): FoodItem => ({
   name: '',
   portion: '',
@@ -55,230 +50,6 @@ const blankItem = (): FoodItem => ({
     nutrients.map((n) => [n, { value: null, source: 'unknown' }]),
   ) as FoodItem['nutrients'],
 });
-const fresh = (date: string, zone: string): FoodDraft => ({
-  message: '',
-  document: null,
-  candidate: null,
-  pending: null,
-  editingId: null,
-  editingRevision: null,
-  date,
-  timeZone: zone,
-  savedAt: Date.now(),
-});
-export function FoodField({
-  label,
-  accessibilityLabel = label,
-  value,
-  onChange,
-  multiline = false,
-  numeric = false,
-  disabled = false,
-  children,
-}: {
-  children?: ReactNode;
-  label: string;
-  accessibilityLabel?: string;
-  value: string;
-  onChange: (v: string) => void;
-  multiline?: boolean;
-  numeric?: boolean;
-  disabled?: boolean;
-}) {
-  const view = useRef<View | null>(null),
-    scroll = useConversationScroll(),
-    focused = useRef(false);
-  return (
-    <View
-      ref={view}
-      collapsable={false}
-      style={{ gap: 6 }}
-      onLayout={() => {
-        if (focused.current) scroll.reveal({ composer: view, question: view });
-      }}
-    >
-      <Text style={ui.label}>{label}</Text>
-      <TextInput
-        accessibilityLabel={accessibilityLabel}
-        style={[ui.input, multiline && { minHeight: 105, textAlignVertical: 'top' }]}
-        value={value}
-        multiline={multiline}
-        keyboardType={numeric ? 'decimal-pad' : 'default'}
-        editable={!disabled}
-        onChangeText={onChange}
-        onFocus={() => {
-          focused.current = true;
-          scroll.reveal({ composer: view, question: view }, true);
-        }}
-        onBlur={() => {
-          focused.current = false;
-        }}
-        onContentSizeChange={() => {
-          if (focused.current) scroll.reveal({ composer: view, question: view });
-        }}
-      />
-      {children}
-    </View>
-  );
-}
-export function SecondaryFoodAmounts({
-  total,
-}: {
-  total: (nutrient: (typeof secondaryNutrients)[number]) => ReturnType<typeof foodTotal>;
-}) {
-  return (
-    <View style={{ gap: 3 }}>
-      {secondaryNutrients.map((n) => {
-        const amount = total(n);
-        const display = amount.known
-          ? `${amount.estimated ? '≈ ' : ''}${number(amount.value)} g${amount.unknown ? ' · known subtotal' : ''}`
-          : '—';
-        return <Text style={ui.copy} key={n}>{`${labels[n]}: ${display}`}</Text>;
-      })}
-    </View>
-  );
-}
-export function FoodSummary({ document }: { document: FoodDocument }) {
-  return (
-    <View style={{ gap: 14 }}>
-      <Text style={ui.section}>{document.name}</Text>
-      <Text style={ui.copy}>
-        {document.date}
-        {document.time ? ' · ' + document.time : ''} · {document.meal} · {document.servings}{' '}
-        {document.recipe ? 'servings' : '× recorded portion'}
-      </Text>
-      {document.recipe && (
-        <Text style={ui.copy}>
-          Saved recipe version {document.recipe.revision} · batch yield {document.recipe.yield}.
-          Each ingredient uses its recorded amount; library edits do not change this entry.
-        </Text>
-      )}
-      {document.assumptions.map((a, i) => (
-        <Notice key={i} title="Assumption">
-          {a}
-        </Notice>
-      ))}
-      {document.items.map((item, i) => (
-        <View
-          key={i}
-          style={{ gap: 5, borderTopWidth: 1, borderColor: colors.line, paddingTop: 12 }}
-        >
-          <Text style={ui.label}>
-            {item.name} · {document.recipe ? `Base portion: ${item.portion}` : item.portion}
-          </Text>
-          {document.recipe && (
-            <Text style={ui.copy}>
-              {document.recipe.amounts[i]} × base portion in the batch · nutrients below for{' '}
-              {document.servings} of {document.recipe.yield} servings.
-            </Text>
-          )}
-          {nutrients.map((n) => (
-            <Text key={n} style={ui.copy}>
-              {labels[n]}:{' '}
-              {item.nutrients[n].value === null
-                ? 'Unknown'
-                : `${number(foodItemTotal(document, i, n).value)} ${unit(n)}`}{' '}
-              · {source[item.nutrients[n].source]}
-            </Text>
-          ))}
-          <SecondaryFoodAmounts total={(n) => foodItemTotal(document, i, n)} />
-        </View>
-      ))}
-    </View>
-  );
-}
-export function FoodTrends({ state }: { state: FoodState }) {
-  const colorsBy = {
-    calories: colors.ink,
-    protein: colors.action,
-    carbs: '#A95816',
-    fat: '#7850C4',
-  };
-  return (
-    <View style={{ gap: 24 }}>
-      <Text style={ui.copy}>
-        {state.dates[0]} – {state.dates[6]}
-      </Text>
-      <Text style={ui.copy}>
-        Averages use logged past days with every value known for that nutrient. Today is partial;
-        empty and future days are excluded. Logged intake may not represent everything you ate.
-      </Text>
-      {nutrients.map((n) => {
-        const average = foodAverage(state, n);
-        const days = state.dates.map((date) => ({
-          date,
-          known: state.entries.some(
-            (e) =>
-              !e.deletedAt &&
-              e.document.date === date &&
-              e.document.items.some((i) => i.nutrients[n].value !== null),
-          ),
-          total: foodTotal(
-            state.entries
-              .filter((e) => !e.deletedAt && e.document.date === date)
-              .map((e) => e.document),
-            n,
-          ),
-          ended: date < state.today,
-        }));
-        const max = Math.max(
-          1,
-          ...days.filter((d) => d.date <= state.today).map((d) => d.total.value),
-        );
-        return (
-          <View key={n} style={{ gap: 12 }}>
-            <View style={ui.row}>
-              <Text style={ui.section}>{labels[n]}</Text>
-              <Text style={ui.label}>
-                {average.value === null
-                  ? 'No known logged past-day data'
-                  : `${number(average.value)} ${unit(n)} / day`}
-              </Text>
-            </View>
-            <Text style={ui.copy}>
-              {average.days} qualifying logged past {average.days === 1 ? 'day' : 'days'}
-              {average.estimated ? ' · includes estimates' : ''}
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 5, alignItems: 'flex-end' }}>
-              {days.map((d) => (
-                <View
-                  key={d.date}
-                  accessible
-                  accessibilityLabel={`${labels[n]}, ${d.date}: ${d.date > state.today ? 'Future, excluded' : !d.total.hasEntries ? 'Not logged, excluded' : !d.known ? 'Unknown, excluded from average' : `${number(d.total.value)} ${unit(n)}${d.total.unknown ? ' known subtotal, unknown values, excluded from average' : ''}${d.total.estimated ? ', includes estimates' : ''}, ${d.ended ? 'past logged intake' : 'today partial, excluded from average'}`}`}
-                  style={{ flex: 1, minWidth: 0, gap: 6, alignItems: 'center' }}
-                >
-                  <Text style={[ui.label, { fontSize: 11, textAlign: 'center', maxWidth: '100%' }]}>
-                    {d.date > state.today || !d.known ? '—' : number(d.total.value)}
-                  </Text>
-                  <View style={{ height: 90, justifyContent: 'flex-end', width: '75%' }}>
-                    <View
-                      style={{
-                        height:
-                          d.date <= state.today && d.known
-                            ? Math.max(2, (90 * d.total.value) / max)
-                            : 1,
-                        backgroundColor: d.ended ? colorsBy[n] : colors.line,
-                        borderWidth:
-                          d.date <= state.today && d.total.hasEntries && !d.ended ? 1 : 0,
-                        borderColor: colorsBy[n],
-                      }}
-                    />
-                  </View>
-                  <Text style={ui.label}>
-                    {new Date(d.date + 'T12:00:00Z').toLocaleDateString('en-US', {
-                      weekday: 'narrow',
-                      timeZone: 'UTC',
-                    })}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        );
-      })}
-    </View>
-  );
-}
 type Props = {
   userId: string;
   accessToken: () => Promise<string>;
@@ -311,16 +82,11 @@ function AccountNutritionScreen({
     [view, setView] = useState<'diary' | 'trends' | 'compose' | 'manual' | 'review' | 'detail'>(
       'diary',
     ),
-    [draft, setDraft] = useState<FoodDraft>(fresh(date, zone)),
-    [ready, setReady] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [detail, setDetail] = useState<string | null>(null),
     [deleteConfirm, setDeleteConfirm] = useState(false),
-    [blocked, setBlocked] = useState(false),
-    [draftError, setDraftError] = useState(false),
-    [restoreFailed, setRestoreFailed] = useState(false),
     [now, setNow] = useState(Date.now()),
     [reload, setReload] = useState(0);
   const followToday = useRef(true),
@@ -374,57 +140,24 @@ function AccountNutritionScreen({
     };
   }, [userId, date, targetRefresh, targetVersion]);
   const daily = target?.nutrition.status === 'available' ? target.nutrition : null;
-  const live = useRef(true),
-    pending = useRef<AbortController | null>(null),
-    token = useRef(accessToken),
-    ended = useRef(onSessionEnded),
-    draftRef = useRef(draft);
+  const token = useRef(accessToken),
+    ended = useRef(onSessionEnded);
   token.current = accessToken;
   ended.current = onSessionEnded;
-  draftRef.current = draft;
-  function change(d: FoodDraft) {
-    draftRef.current = { ...d, savedAt: Date.now() };
-    setDraft(draftRef.current);
-    setDraftError(false);
-  }
-  async function persist(d: FoodDraft) {
-    try {
-      await privateFoodDrafts.write(userId, { ...d, savedAt: Date.now() });
-      if (live.current) setDraftError(false);
-    } catch {
-      if (live.current) setDraftError(true);
-      throw Error('draft');
-    }
-  }
-  function restoreDraft() {
-    return privateFoodDrafts
-      .read(userId)
-      .then((d) => {
-        if (!live.current) return;
-        if (d) {
-          draftRef.current = d;
-          setDraft(d);
-          if (d.pending) setBlocked(true);
-        }
-        setRestoreFailed(false);
-        setReady(true);
-      })
-      .catch(() => {
-        if (live.current) {
-          setRestoreFailed(true);
-          setReady(true);
-        }
-      });
-  }
-  useEffect(() => {
-    live.current = true;
-    void restoreDraft();
-    return () => {
-      live.current = false;
-      pending.current?.abort();
-      pending.current = null;
-    };
-  }, [userId]);
+  const {
+    draft,
+    draftRef,
+    ready,
+    blocked,
+    setBlocked,
+    draftError,
+    restoreFailed,
+    live,
+    pending,
+    change,
+    persist,
+    restoreDraft,
+  } = useFoodDraft(userId, date, zone);
   useEffect(() => {
     if (!active) {
       Keyboard.dismiss();
@@ -622,7 +355,7 @@ function AccountNutritionScreen({
       setBlocked(false);
       return;
     }
-    const next = fresh(saved.date, saved.timeZone);
+    const next = freshFoodDraft(saved.date, saved.timeZone);
     await persist(next);
     change(next);
     setBlocked(false);
@@ -702,7 +435,7 @@ function AccountNutritionScreen({
   const foodDraftPresent =
     !!draft.message || !!draft.document || !!draft.candidate || !!draft.pending;
   function startMeal() {
-    if (!foodDraftPresent) change(fresh(date, zone));
+    if (!foodDraftPresent) change(freshFoodDraft(date, zone));
     setView(draft.document ? 'review' : 'compose');
     setError('');
     setNotice('');
@@ -713,7 +446,7 @@ function AccountNutritionScreen({
       return;
     }
     change({
-      ...fresh(e.document.date, e.document.timeZone),
+      ...freshFoodDraft(e.document.date, e.document.timeZone),
       document: structuredClone(e.document),
       editingId: e.id,
       editingRevision: e.revision,
@@ -1320,7 +1053,7 @@ function AccountNutritionScreen({
                   disabled={busy || blocked || foodDraftPresent}
                   onPress={() => {
                     change({
-                      ...fresh(entry.document.date, entry.document.timeZone),
+                      ...freshFoodDraft(entry.document.date, entry.document.timeZone),
                       document: structuredClone(entry.document),
                       editingId: entry.id,
                       editingRevision: entry.revision,
@@ -1362,7 +1095,7 @@ function AccountNutritionScreen({
               secondary
               disabled={busy || blocked || !!draft.pending}
               onPress={() => {
-                change(fresh(date, zone));
+                change(freshFoodDraft(date, zone));
                 setView('diary');
                 setNotice('Food draft discarded.');
               }}

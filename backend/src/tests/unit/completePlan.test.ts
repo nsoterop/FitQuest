@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Ajv } from 'ajv';
 import { createHash } from 'node:crypto';
-import { completeSelectionCatalog as selectionCatalog } from '../../features/planning/activityCatalog.js';
 import {
   completeFixture,
   completeOutlineFixture,
@@ -78,11 +77,6 @@ const workflowInput = {
 };
 const outlineText = completeOutlineFixture(completeFixture(dates));
 const workoutInput = { ...workflowInput, completeOutlineText: outlineText };
-const _catalogBytes = JSON.stringify({
-  encoding:
-    'Rows align with columns. Numeric cells index strings; string and array cells are literal.',
-  ...selectionCatalog,
-});
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 function assertWorkflowRequest(body: any) {
   assert.equal(body.input, completePrompt(workflowAnswers, dates, outlineText));

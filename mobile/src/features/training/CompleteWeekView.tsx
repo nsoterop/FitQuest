@@ -5,7 +5,6 @@ import { useWeightUnits } from '../account/WeightUnitPreference';
 import { weightText } from '../account/weightUnits';
 import { isDocumentVersion } from '../../../../backend/src/shared/documentPlanContract';
 import { WorkoutContent } from './WorkoutContent';
-import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import {
   recoveryCount,

@@ -107,17 +107,41 @@ function validState(v: unknown): v is FoodState {
     )
   );
 }
-export async function foodRequest<T extends FoodState | FoodOperation>(
+function validLibraryState(v: unknown): v is LibraryState {
+  return (
+    isRecord(v) &&
+    Array.isArray(v.items) &&
+    v.items.every(
+      (i: unknown) =>
+        isRecord(i) &&
+        foodId(i.id) &&
+        Number.isInteger(i.revision) &&
+        typeof i.revision === 'number' &&
+        i.revision > 0 &&
+        validLibraryDocument(i.document),
+    )
+  );
+}
+
+function validLibraryReceipt(v: unknown): v is LibraryReceipt {
+  return (
+    isRecord(v) && foodId(v.id) && foodId(v.libraryId) && (v.entryId === null || foodId(v.entryId))
+  );
+}
+
+async function request<T>(
+  endpoint: '/food' | '/food-library',
   path: string,
   body: unknown,
   token: string,
   signal: AbortSignal,
+  validate: (v: unknown) => boolean,
 ): Promise<T> {
   try {
     const base = new URL(process.env.EXPO_PUBLIC_API_URL ?? '');
     if (base.protocol !== 'https:' || base.username || base.password || !token || signal.aborted)
       throw Error();
-    const url = new URL(`${base.pathname.replace(/\/$/, '')}/food${path}`, base);
+    const url = new URL(`${base.pathname.replace(/\/$/, '')}${endpoint}${path}`, base);
     const response = await fetch(url, {
       method: body === undefined ? 'GET' : 'POST',
       signal,
@@ -133,8 +157,7 @@ export async function foodRequest<T extends FoodState | FoodOperation>(
     const v: unknown = await response.json();
     if (response.status !== 200)
       throw new FoodError(isRecord(v) && typeof v.code === 'string' ? v.code : 'unavailable');
-    if (signal.aborted || !(path.startsWith('?') ? validState(v) : validOperation(v)))
-      throw Error();
+    if (signal.aborted || !validate(v)) throw Error();
     return v as T;
   } catch (e) {
     if (e instanceof FoodError) throw e;
@@ -142,55 +165,34 @@ export async function foodRequest<T extends FoodState | FoodOperation>(
   }
 }
 
-export async function libraryRequest<T extends LibraryState | LibraryReceipt>(
+export function foodRequest<T extends FoodState | FoodOperation>(
   path: string,
   body: unknown,
   token: string,
   signal: AbortSignal,
 ): Promise<T> {
-  try {
-    const base = new URL(process.env.EXPO_PUBLIC_API_URL ?? '');
-    if (base.protocol !== 'https:' || base.username || base.password || !token || signal.aborted)
-      throw Error();
-    const url = new URL(`${base.pathname.replace(/\/$/, '')}/food-library${path}`, base);
-    const response = await fetch(url, {
-      method: body === undefined ? 'GET' : 'POST',
-      signal,
-      headers: {
-        ...accountRequestHeaders(token),
-        'Content-Type': 'application/json',
-        'X-FitQuest-Food': '1',
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    if (signal.aborted) throw Error();
-    if (response.status === 401) throw new FoodError('session_ended');
-    const v: unknown = await response.json();
-    if (response.status !== 200)
-      throw new FoodError(isRecord(v) && typeof v.code === 'string' ? v.code : 'unavailable');
-    if (
-      signal.aborted ||
-      !(path === ''
-        ? isRecord(v) &&
-          Array.isArray(v.items) &&
-          v.items.every(
-            (i: unknown) =>
-              isRecord(i) &&
-              foodId(i.id) &&
-              Number.isInteger(i.revision) &&
-              typeof i.revision === 'number' &&
-              i.revision > 0 &&
-              validLibraryDocument(i.document),
-          )
-        : isRecord(v) &&
-          foodId(v.id) &&
-          foodId(v.libraryId) &&
-          (v.entryId === null || foodId(v.entryId)))
-    )
-      throw Error();
-    return v as T;
-  } catch (e) {
-    if (e instanceof FoodError) throw e;
-    throw new FoodError('unavailable');
-  }
+  return request<T>(
+    '/food',
+    path,
+    body,
+    token,
+    signal,
+    path.startsWith('?') ? validState : validOperation,
+  );
+}
+
+export function libraryRequest<T extends LibraryState | LibraryReceipt>(
+  path: string,
+  body: unknown,
+  token: string,
+  signal: AbortSignal,
+): Promise<T> {
+  return request<T>(
+    '/food-library',
+    path,
+    body,
+    token,
+    signal,
+    path === '' ? validLibraryState : validLibraryReceipt,
+  );
 }

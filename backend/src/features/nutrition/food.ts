@@ -53,7 +53,7 @@ export function foodService(
           candidate =
             cmd.kind === 'estimateRecipe'
               ? checkRecipe(result.proposal, cmd.ingredients, work.date)
-              : checkFood(result.proposal, work.date, work.timeZone);
+              : checkFood(result.proposal, work.timeZone);
         } catch {
           error = 'invalid_food';
         }

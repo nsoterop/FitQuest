@@ -1,9 +1,9 @@
 import { progressWorkout } from './progressProjection.js';
 import type { WorkoutProgress } from '../../shared/workoutProgress.js';
 import { strengthSuperset, supersetComponentName } from '../../shared/strengthSuperset.js';
-import { lockAccountData } from '../account/accountResetStore.js';
+import { accountTransaction } from '../account/accountTransaction.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
 import type { Account } from '../account/auth.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
 import { foodId } from '../../shared/foodContract.js';
@@ -71,31 +71,7 @@ const group = (): SetGroup => ({
   removed: false,
 });
 export function journalStore(pool: Pool) {
-  async function tx<T>(a: Account, fn: (c: PoolClient) => Promise<T>) {
-    const c = await pool.connect();
-    try {
-      await c.query('BEGIN');
-      await c.query("SELECT set_config('fitquest.user_id',$1,true)", [a.userId]);
-      if (
-        !(
-          await c.query('SELECT fitquest.onboarding_session_guard($1,$2) AS active', [
-            a.sessionId,
-            a.userId,
-          ])
-        ).rows[0]?.active
-      )
-        fail('session_ended', 401);
-      await lockAccountData(c, a);
-      const value = await fn(c);
-      await c.query('COMMIT');
-      return value;
-    } catch (e) {
-      await c.query('ROLLBACK').catch(() => {});
-      throw e;
-    } finally {
-      c.release();
-    }
-  }
+  const tx = accountTransaction(pool);
   return {
     progress: (a: Account): Promise<WorkoutProgress> =>
       tx(a, async (c) => {

@@ -26,13 +26,15 @@ import {
   type WorkoutSelection,
 } from './DocumentTrainingView';
 import { useConversationScroll } from '../../components/ConversationScrollView';
-import { sessionRows } from './trainingPresentation';
+import { LegacyClarification, LegacyDays, coverageText } from './LegacyTrainingView';
+import { trainingStyles as styles } from './trainingStyles';
+import { reviewRecovery, trainingFailure, type SubmittedFeedback } from './trainingRecovery';
 import { useWorkoutCompletions } from './useWorkoutCompletions';
 import type { RecoveryRequest } from '../onboarding/onboardingApi';
 import { privateDrafts } from '../onboarding/onboardingDraftStorage';
 import { WorkoutJournalAction } from '../journal/WorkoutJournalAction';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, Pressable, Text, TextInput, View } from 'react-native';
 import {
   hasAcceptedTraining,
   acceptedPlanForDate,
@@ -44,19 +46,8 @@ import {
   trainingRequest,
   type TrainingState,
   type TrainingPlan,
-  type TrainingDay,
 } from './trainingApi';
 
-const coverageText: Record<string, string> = {
-  missing_catalog_coverage: 'The catalog does not cover the requested work.',
-  equipment_or_facility_unknown: 'Equipment or facility access needs clarification.',
-  skill_partner_or_supervision_unknown:
-    'Skill, partner or supervision requirements need clarification.',
-  limitations_need_clarification: 'Relevant limitations need clarification.',
-  summary_needs_correction: 'Update the training summary before planning.',
-};
-const calendarDate = (date: string) =>
-  `${new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`))}, ${date}`;
 type TrainingProps = {
   initialState?: TrainingState;
   initialTab?: MainTab;
@@ -157,7 +148,7 @@ function AccountTrainingScreen({
     firstLoad = useRef(!initialState);
   // Scoped to this mounted account and summary. Consent from Settings has no generation intent.
   const generationIntent = useRef<number | null>(null);
-  const submitted = useRef<{ planId: string; planRevision: number; feedback: string } | null>(null);
+  const submitted = useRef<SubmittedFeedback | null>(null);
   function update(s: TrainingState) {
     if (alive.current) {
       if (state && !hasAcceptedTraining(state) && hasAcceptedTraining(s)) setTab('today');
@@ -166,21 +157,12 @@ function AccountTrainingScreen({
         firstLoad.current = false;
         if (!initialTab && hasAcceptedTraining(s)) setTab('today');
       }
-      const sent = submitted.current;
-      if (sent) {
-        const result = s.plans.find((p) => p.id === sent.planId);
-        if (result && result.planRevision !== sent.planRevision) {
-          setFeedback((old) => (old === sent.feedback ? '' : old));
-          submitted.current = null;
-        }
+      const { completed, feedback: savedFeedback } = reviewRecovery(s, selected, submitted.current);
+      if (completed) {
+        setFeedback((old) => (old === completed.feedback ? '' : old));
+        submitted.current = null;
       }
-      const p =
-        s.plans.find((x) => x.id === selected) ??
-        s.plans.find((x) => x.summaryRevision === s.summary?.revision);
-      const job = p?.jobs.find(
-        (j) => j.target === `review:${p.planRevision}` && j.status !== 'completed',
-      );
-      if (job?.feedback) setFeedback((old) => old || job.feedback!);
+      if (savedFeedback) setFeedback((old) => old || savedFeedback);
     }
   }
   async function run(
@@ -245,21 +227,9 @@ function AccountTrainingScreen({
       if (alive.current && pending.current === c) {
         if (e instanceof TrainingError && e.code === 'session_ended') ended.current?.();
         else if (!quiet) {
-          const unknown =
-            c.signal.aborted || !(e instanceof TrainingError) || e.code === 'unavailable';
-          const stale =
-            e instanceof TrainingError &&
-            ['plan_changed', 'summary_changed', 'review_pending', 'consent_changed'].includes(
-              e.code,
-            );
-          if (unknown || stale) setBlocked(true);
-          setError(
-            unknown
-              ? methodUsed === 'GET'
-                ? 'Couldn’t load your training. Check your connection and reload saved training.'
-                : 'The connection ended before we received a result. Check status before trying again. Your saved work remains available.'
-              : (e as TrainingError).message,
-          );
+          const failure = trainingFailure(e, c.signal.aborted, methodUsed);
+          if (failure.blocked) setBlocked(true);
+          setError(failure.message);
         }
       }
     } finally {
@@ -399,85 +369,16 @@ function AccountTrainingScreen({
   ) {
     if (!plan || !state?.summary) return null;
     return (
-      <View style={styles.day}>
-        <Text style={styles.copy}>
-          {value.clarification?.reason ??
-            'This saved plan needs a clarification check before it can be used.'}
-        </Text>
-        {value.clarification && <Text style={styles.label}>{value.clarification.question}</Text>}
-        {plan.summaryRevision === state.summary.revision &&
+      <LegacyClarification
+        value={value}
+        action={
+          plan.summaryRevision === state.summary.revision &&
           onClarify &&
           button('Continue clarification', () =>
             onClarify({ planId: plan.id, summaryRevision: state.summary!.revision, target }),
-          )}
-      </View>
-    );
-  }
-  function sessionSummary(
-    session: NonNullable<TrainingPlan['outline']>['days'][number]['sessions'][number],
-    detail?: TrainingDay['detail']['sessions'][number],
-  ) {
-    const timing = session.plain?.timingText ?? session.timing ?? detail?.timing,
-      minutes = session.estimatedMinutes ?? detail?.estimatedMinutes;
-    return (
-      <View style={styles.exercise}>
-        <Text style={styles.label}>{session.focus}</Text>
-        {session.plain?.optional && <Text style={styles.small}>Optional session</Text>}
-        {!!session.plain?.goal && <Text style={styles.copy}>{session.plain.goal}</Text>}
-        {!!timing && <Text style={styles.small}>{timing[0]!.toUpperCase() + timing.slice(1)}</Text>}
-        {session.plain?.durationText ? (
-          <Text style={styles.copy}>About {session.plain.durationText}</Text>
-        ) : (
-          minutes !== undefined && <Text style={styles.copy}>About {minutes} min</Text>
-        )}
-      </View>
-    );
-  }
-  function showDay(day: TrainingDay) {
-    const d = day.detail;
-    if (needsClarification(d)) return clarification(d, day.date);
-    return (
-      <View key={day.date} style={styles.day}>
-        {d.coverage.map((code) => (
-          <Text key={code} style={styles.copy}>
-            {coverageText[code] ?? 'Catalog coverage is limited.'}
-          </Text>
-        ))}
-        {!d.sessions.length &&
-          !d.coverage.length &&
-          !shown?.outline?.days.find((x) => x.date === day.date)?.restText && (
-            <Text style={styles.copy}>Rest — no prescribed session.</Text>
-          )}
-        {d.sessions.map((s, i) => (
-          <View key={i} style={styles.day}>
-            {sessionSummary(
-              shown?.outline?.days.find((x) => x.date === day.date)?.sessions[i] ?? {
-                focus: `Session ${i + 1}`,
-                activityIds: [],
-              },
-              s,
-            )}
-            {sessionRows(s, d.activities, distanceUnit).map((row, j, rows) => (
-              <View key={j} style={styles.exercise}>
-                {(j === 0 || rows[j - 1]?.phase !== row.phase) && row.phase !== 'main' && (
-                  <Text style={styles.small}>
-                    {(
-                      { warmup: 'Warm-up', cooldown: 'Cool-down', optional: 'Optional' } as Record<
-                        string,
-                        string
-                      >
-                    )[row.phase] ?? row.phase}
-                  </Text>
-                )}
-                {j > 0 && rows[j - 1]?.phase !== row.phase && row.phase === 'main' && (
-                  <Text style={styles.small}>Main</Text>
-                )}
-                <Text style={styles.copy}>{row.text}</Text>
-              </View>
-            ))}
-          </View>
-        ))}
-      </View>
+          )
+        }
+      />
     );
   }
   const document = isDocumentVersion(shown?.schemaVersion);
@@ -726,38 +627,7 @@ function AccountTrainingScreen({
             />
           )}
           {shown.schemaVersion === 'complete-week-v1' && <CompleteWeekView plan={shown} />}
-          {shown.outline &&
-            !needsClarification(shown.outline) &&
-            !shown.outline.coverage.length &&
-            shown.outline.days.map((d) => (
-              <View key={d.date} accessibilityLabel={`Training day ${d.date}`} style={styles.day}>
-                <Text accessibilityRole="header" style={styles.label}>
-                  {calendarDate(d.date)}
-                </Text>
-                {d.restText && <Text style={styles.copy}>{d.restText}</Text>}
-                {shown.days.some((x) => x.date === d.date) && shown.reviewState !== 'draft' ? (
-                  showDay(shown.days.find((x) => x.date === d.date)!)
-                ) : (
-                  <>
-                    {!d.sessions.length && !d.restText && (
-                      <Text style={styles.copy}>Rest — no planned session.</Text>
-                    )}
-                    {d.sessions.map((session, i) => (
-                      <View
-                        key={i}
-                        accessibilityLabel={`Session ${i + 1} on ${d.date}`}
-                        style={styles.session}
-                      >
-                        {sessionSummary(
-                          session,
-                          shown.days.find((x) => x.date === d.date)?.detail.sessions[i],
-                        )}
-                      </View>
-                    ))}
-                  </>
-                )}
-              </View>
-            ))}
+          <LegacyDays shown={shown} distanceUnit={distanceUnit} clarification={clarification} />
           {reviewing &&
             (shown.outlineFirst ? overviewReady : weekComplete(shown)) &&
             (shown.weekStart || shown.summaryRevision === state?.summary?.revision) && (
@@ -1116,26 +986,3 @@ function FeedbackInput(props: React.ComponentProps<typeof TextInput>) {
     </View>
   );
 }
-const styles = StyleSheet.create({
-  screen: { gap: 18 },
-  title: { fontSize: 26, color: '#191B20', fontWeight: '600' },
-  label: { fontSize: 16, color: '#191B20', fontWeight: '600' },
-  copy: { fontSize: 16, lineHeight: 23, color: '#626670' },
-  small: { fontSize: 13, lineHeight: 19, color: '#626670' },
-  day: { gap: 12, paddingVertical: 12, borderTopWidth: 1, borderColor: '#DCDFE4' },
-  session: { gap: 6, padding: 12, borderRadius: 12, backgroundColor: '#F2F3F5' },
-  exercise: { gap: 6 },
-  button: ui.button,
-  buttonText: { fontSize: 16, color: '#fff', textAlign: 'center' },
-  secondary: { backgroundColor: '#F2F3F5' },
-  input: {
-    borderWidth: 1,
-    borderColor: '#9399A4',
-    borderRadius: 8,
-    padding: 10,
-    color: '#191B20',
-    fontSize: 16,
-    minHeight: 65,
-  },
-  error: { color: '#9B302C', fontSize: 16 },
-});

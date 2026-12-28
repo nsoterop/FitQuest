@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Page, Action, Notice, Tabs, ui, type MainTab } from '../../components/Design';
-import { FoodField, foodLabels, SecondaryFoodAmounts } from './NutritionScreen';
+import { FoodField, foodLabels, SecondaryFoodAmounts } from './FoodDisplay';
 import {
   foodToday,
   foodTotal,

@@ -8,7 +8,7 @@ import {
   type LibraryDocument,
   type RecipeIngredient,
 } from '../../../../backend/src/shared/foodContract';
-import { FoodField } from './NutritionScreen';
+import { FoodField } from './FoodDisplay';
 import type { RecipeDraft } from './foodLibraryDraft';
 
 const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];

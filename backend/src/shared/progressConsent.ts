@@ -26,5 +26,3 @@ export function validHistoryConsent(v: unknown): v is HistoryConsent {
 export const hasHistoryConsent = (v: unknown) => validHistoryConsent(v) && v.granted;
 export const hasRecurringHistoryConsent = (v: unknown) =>
   validHistoryConsent(v) && v.granted && v.version === recurringHistoryConsentVersion;
-export const historyDisclosure =
-  'Allow OpenAI to use your saved workout results and session notes (including health or pain feedback), body-weight measurements/history, original goals/intake, body profile and next-week changes to create upcoming workouts and nutrition estimates? Missing results remain unknown. No account name, email or record IDs are sent. You can decline or withdraw before future requests; your logs and accepted plans remain available. Data already sent is unaffected. The same OpenAI retention terms shown for profile sharing apply.';
