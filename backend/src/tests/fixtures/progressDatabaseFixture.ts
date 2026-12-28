@@ -24,9 +24,10 @@ export async function verifyProgressDatabase(
   pool: Pool,
   profiles: ProfileStore,
 ) {
-  const store = planningStore(pool),
-    now = new Date(),
+  const now = new Date(),
     dates = planDates('America/New_York', now),
+    // The accepted baseline was created earlier in the ending week, before Sunday’s cutoff.
+    store = planningStore(pool, false, () => new Date(dates[0] + 'T12:00:00Z')),
     upcoming = nextWeekDates('America/New_York', now),
     permission = {
       version: historyConsentVersion,

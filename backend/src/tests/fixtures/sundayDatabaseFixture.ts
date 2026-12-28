@@ -5,7 +5,11 @@ import type { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
 import { planningStore } from '../../features/planning/planningStore.js';
 import { planningService } from '../../features/planning/planning.js';
-import { planDates, type TrainingSummary } from '../../features/planning/trainingSummary.js';
+import {
+  planDates,
+  planningDates,
+  type TrainingSummary,
+} from '../../features/planning/trainingSummary.js';
 import { trainingFixture } from './planningFixture.js';
 import { overviewFixture, overviewWorkouts } from './outlinePlanningFixture.js';
 import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
@@ -49,7 +53,8 @@ export async function verifySundayDatabase(
     [account.userId, JSON.stringify(summary)],
   );
   await owner.query('UPDATE fitquest.ai_budget SET cap_micro=7000000,app_enabled=true');
-  const store = planningStore(pool);
+  const now = new Date('2026-12-21T02:00:00Z');
+  const store = planningStore(pool, false, () => now);
   let calls = 0,
     invalid = false;
   const nutrition = {
@@ -133,7 +138,8 @@ export async function verifySundayDatabase(
         const { s } = await latest();
         await store.ensurePlan(account, s.summary.revision);
         let { p } = await latest();
-        assert.deepEqual(p.dates, planDates('America/New_York'));
+        assert.deepEqual(p.dates, planningDates('America/New_York', now));
+        assert.equal(p.dates[0], '2026-12-21');
         assert.equal(new Date(p.dates.at(-1)).getUTCDay(), 0);
         const dates = planDates('UTC', new Date(Date.UTC(2026, 9, 5 + weekday, 12))).slice(weekday);
         // Saved legacy partial ranges remain readable and unchanged through review/details.

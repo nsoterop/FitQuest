@@ -124,21 +124,33 @@ export function checkTimeZone(zone: string) {
     throw new OnboardingError(422, 'invalid_timezone');
   }
 }
-export function planDates(zone: string, now = new Date()) {
+function calendarWeek(zone: string, now: Date, forPlanning: boolean) {
   checkTimeZone(zone);
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: zone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
+    hour: '2-digit',
+    hourCycle: 'h23',
   }).formatToParts(now);
   const part = (key: string) => Number(parts.find((p) => p.type === key)!.value);
   const local = Date.UTC(part('year'), part('month') - 1, part('day'));
   // Advance calendar dates, not 24 hours in the user's zone (DST can be 23/25 hours).
-  const monday = local - ((new Date(local).getUTCDay() + 6) % 7) * 86400000;
+  const weekday = new Date(local).getUTCDay();
+  const daysSinceMonday = (weekday + 6) % 7;
+  const afterCutoff = forPlanning && weekday === 0 && part('hour') >= 21;
+  const monday = local + ((afterCutoff ? 7 : 0) - daysSinceMonday) * 86400000;
   return Array.from({ length: 7 }, (_, i) =>
     new Date(monday + i * 86400000).toISOString().slice(0, 10),
   );
+}
+export function planDates(zone: string, now = new Date()) {
+  return calendarWeek(zone, now, false);
+}
+// New plans switch to next Monday at 9 PM Sunday in the saved zone.
+export function planningDates(zone: string, now = new Date()) {
+  return calendarWeek(zone, now, true);
 }
 export function summaryFromContext(context: Context): TrainingSummary {
   if (context.intake) return intakeSummary(context.intake);
@@ -221,7 +233,7 @@ export async function retainTrainingSummary(
       saved.rows[0].revision,
       JSON.stringify(summary),
       timeZone,
-      JSON.stringify(planDates(timeZone)),
+      JSON.stringify(planningDates(timeZone)),
       catalog.version,
       !context.intake,
       context.intake ? documentPlanVersion : null,

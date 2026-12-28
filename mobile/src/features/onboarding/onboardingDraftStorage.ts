@@ -32,7 +32,11 @@ export const pendingMeals = {
 };
 export const privateFoodDrafts = foodDrafts(storage);
 const coachingKey = (userId: string) => `coaching.${userId}`;
-export type CoachingLocalDraft = { text: string; pending: string | null };
+export type CoachingLocalDraft = {
+  text: string;
+  pending: string | null;
+  answers?: { turn: number; prompt: string; values: string[] };
+};
 export const privateCoachingDrafts = {
   async read(userId: string): Promise<CoachingLocalDraft> {
     const raw = await storage.getItem(coachingKey(userId));
@@ -44,7 +48,16 @@ export const privateCoachingDrafts = {
       !(value.pending === null || typeof value.pending === 'string')
     )
       throw new Error('Invalid draft');
-    return value;
+    const answers = value.answers;
+    if (
+      answers &&
+      Number.isSafeInteger(answers.turn) &&
+      typeof answers.prompt === 'string' &&
+      Array.isArray(answers.values) &&
+      answers.values.every((answer: unknown) => typeof answer === 'string')
+    )
+      return value;
+    return { text: value.text, pending: value.pending };
   },
   write(userId: string, draft: CoachingLocalDraft) {
     return storage.setItem(coachingKey(userId), JSON.stringify(draft));

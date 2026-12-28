@@ -125,6 +125,66 @@ function needsCoachingSharing(draft: CoachingView | null) {
   return !draft?.sharing || (draft.profileSharing === false && draft.messages.length === 0);
 }
 
+function QuestionField({
+  question,
+  number,
+  value,
+  editable,
+  onChange,
+}: {
+  question: string;
+  number: number;
+  value: string;
+  editable: boolean;
+  onChange: (text: string) => void;
+}) {
+  const field = useRef<View>(null);
+  const focused = useRef(false);
+  const scroll = useConversationScroll();
+  const reveal = () => {
+    if (focused.current) scroll.reveal({ composer: field, question: field });
+  };
+  return (
+    <View ref={field} collapsable={false} onLayout={reveal} style={{ gap: 6 }}>
+      <Text style={ui.copy}>
+        {number}. {question}
+      </Text>
+      <TextInput
+        accessibilityLabel={`Answer ${number}. ${question}`}
+        placeholder="Your answer"
+        style={[ui.input, { maxHeight: 112, textAlignVertical: 'top' }]}
+        multiline
+        maxLength={4000}
+        editable={editable}
+        value={value}
+        onChangeText={onChange}
+        onFocus={() => {
+          focused.current = true;
+          scroll.reveal({ composer: field, question: field }, true);
+        }}
+        onBlur={() => {
+          focused.current = false;
+        }}
+        onContentSizeChange={reveal}
+      />
+    </View>
+  );
+}
+
+function workoutNames(training: string) {
+  const names = training
+    .split(/\s+\+\s+|\s*[;|]\s*|\s+\/\s+/)
+    .map((name) =>
+      name
+        .replace(/^(?:AM|PM|morning|evening)\s*[:–—-]?\s+/i, '')
+        .replace(/\s+[—–-]\s+.*$/, '')
+        .replace(/\s+\([^()]*\)$/, '')
+        .trim(),
+    )
+    .filter(Boolean);
+  return names.length ? names : [training];
+}
+
 function CoachingTemplate({
   preview,
 }: {
@@ -151,7 +211,13 @@ function CoachingTemplate({
               {columns ? (
                 <>
                   <Text style={[ui.label, templateStyles.day]}>{columns[1]}</Text>
-                  <Text style={[ui.copy, templateStyles.training]}>{columns[2]}</Text>
+                  <View style={templateStyles.training}>
+                    {workoutNames(columns[2]!).map((name, i) => (
+                      <Text key={i} style={ui.copy}>
+                        {name}
+                      </Text>
+                    ))}
+                  </View>
                 </>
               ) : (
                 <Text style={[ui.copy, templateStyles.training]}>{row}</Text>
@@ -297,11 +363,11 @@ export function CoachingScreen(props: Props) {
           setOptionsOpen(false);
           setChangeStart(false);
         }
-        await persist({
-          text:
-            receipt.kind === 'send' && receipt.status === 'completed' ? '' : localRef.current.text,
-          pending: null,
-        });
+        await persist(
+          receipt.kind === 'send' && receipt.status === 'completed'
+            ? { text: '', pending: null }
+            : { ...localRef.current, pending: null },
+        );
       }
     },
     [persist],
@@ -454,8 +520,29 @@ export function CoachingScreen(props: Props) {
     )
       return;
     void run(async (signal) => {
+      let current = draft;
+      if (!draft.week) {
+        // A proposal can stay open across Sunday’s cutoff. Check dates before reserving AI work.
+        const token = await callbacks.current.accessToken();
+        if (signal.aborted) return;
+        const fresh = await request('', token, signal);
+        await handleDraft(fresh, signal);
+        if (signal.aborted) return;
+        if (
+          !fresh ||
+          fresh.revision !== draft.revision ||
+          !fresh.sharing ||
+          fresh.week ||
+          !start ||
+          !fresh.starts.includes(start)
+        ) {
+          setNotice('Your week or start date changed. Check it before creating your week.');
+          return;
+        }
+        current = fresh;
+      }
       const result = await openCoachingWeek(
-        draft,
+        current,
         start,
         {
           active: () => !signal.aborted,
@@ -487,6 +574,39 @@ export function CoachingScreen(props: Props) {
   const composer = !draft?.savedPlanId && !guidedDraftFound;
   const messages = draft?.messages ?? [];
   const latestReply = messages.at(-1)?.role === 'assistant' ? messages.length - 1 : -1;
+  const latest = messages[latestReply];
+  const questions =
+    composer && latest?.replyKind === 'clarification' ? latest.questions : undefined;
+  function answersForReply(value: CoachingLocalDraft) {
+    const answers = value.answers;
+    return answers?.turn === latestReply &&
+      answers.prompt === latest?.content &&
+      answers.values.length === questions?.length
+      ? answers.values
+      : undefined;
+  }
+  const answers = answersForReply(local);
+  // A free-form draft or an answer to a different reply must stay available as typed.
+  const answering = !!questions?.length && (!local.text || !!answers);
+  function changeAnswer(index: number, value: string) {
+    if (!questions || !latest || busy || pending) return;
+    const previous = answersForReply(localRef.current);
+    const values = questions.map((_, i) => (i === index ? value : (previous?.[i] ?? '')));
+    const text = values
+      .map((answer, i) => (answer.trim() && values.length > 1 ? `${i + 1}. ${answer}` : answer))
+      .filter((answer) => answer.trim())
+      .join('\n');
+    if (text.length > 4000) {
+      setNotice('Keep your combined answers within 4,000 characters.');
+      return;
+    }
+    setNotice('');
+    void persist({
+      text,
+      pending: null,
+      answers: { turn: latestReply, prompt: latest.content, values },
+    }).catch(() => setNotice('Could not save these answers privately.'));
+  }
   const sending =
     phase === 'Sending your coaching message…' &&
     local.pending &&
@@ -570,12 +690,23 @@ export function CoachingScreen(props: Props) {
                       <Text accessibilityRole="header" style={ui.label}>
                         Questions
                       </Text>
-                      {message.questions.map((question, i) => (
-                        <Text key={i} style={ui.copy}>
-                          {message.questions!.length > 1 ? `${i + 1}. ` : ''}
-                          {question}
-                        </Text>
-                      ))}
+                      {message.questions.map((question, i) =>
+                        answering && index === latestReply && !sending ? (
+                          <QuestionField
+                            key={i}
+                            question={question}
+                            number={i + 1}
+                            value={answers?.[i] ?? ''}
+                            editable={ready && !busy && !pending}
+                            onChange={(value) => changeAnswer(i, value)}
+                          />
+                        ) : (
+                          <Text key={i} style={ui.copy}>
+                            {message.questions!.length > 1 ? `${i + 1}. ` : ''}
+                            {question}
+                          </Text>
+                        ),
+                      )}
                     </View>
                   ) : message.templateOnly && message.planPreview ? (
                     <CoachingTemplate preview={message.planPreview} />
@@ -812,33 +943,35 @@ export function CoachingScreen(props: Props) {
                 {ready && needsSharing && paragraph(coachingDisclosure)}
                 <View
                   style={
-                    !needsSharing
+                    !needsSharing && !answering
                       ? { flexDirection: 'row', alignItems: 'flex-end', gap: 8 }
                       : { gap: 8 }
                   }
                 >
-                  <TextInput
-                    accessibilityLabel="Message to coach"
-                    accessibilityHint="Describe what you want to train or refine the proposed plan."
-                    style={[
-                      ui.input,
-                      !needsSharing && { flex: 1 },
-                      { minHeight: 48, maxHeight: 112, textAlignVertical: 'top' },
-                    ]}
-                    onFocus={() => reveal(true)}
-                    onBlur={blur}
-                    onContentSizeChange={() => reveal()}
-                    multiline
-                    maxLength={4000}
-                    placeholder={messages.length ? 'Reply…' : 'Message coach…'}
-                    value={sending ? '' : local.text}
-                    editable={ready && !busy && !pending}
-                    onChangeText={(text) =>
-                      void persist({ ...localRef.current, text }).catch(() =>
-                        setNotice('Could not save this message privately.'),
-                      )
-                    }
-                  />
+                  {!answering && (
+                    <TextInput
+                      accessibilityLabel="Message to coach"
+                      accessibilityHint="Describe what you want to train or refine the proposed plan."
+                      style={[
+                        ui.input,
+                        !needsSharing && { flex: 1 },
+                        { minHeight: 48, maxHeight: 112, textAlignVertical: 'top' },
+                      ]}
+                      onFocus={() => reveal(true)}
+                      onBlur={blur}
+                      onContentSizeChange={() => reveal()}
+                      multiline
+                      maxLength={4000}
+                      placeholder={messages.length ? 'Reply…' : 'Message coach…'}
+                      value={sending ? '' : local.text}
+                      editable={ready && !busy && !pending}
+                      onChangeText={(text) =>
+                        void persist({ ...localRef.current, text }).catch(() =>
+                          setNotice('Could not save this message privately.'),
+                        )
+                      }
+                    />
+                  )}
                   <Action
                     compact
                     label={ready && needsSharing ? 'Allow sharing & send' : 'Send'}

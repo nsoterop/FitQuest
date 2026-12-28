@@ -50,10 +50,10 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   ];
   const question = questions.map((item, index) => `${index + 1}. ${item}`).join('\n');
   assert(question.length > 360);
-  const followUp = 'Keep lifting under 30 minutes.';
+  const followUp = '1. Keep lifting under 30 minutes.\n2. Dumbbells and a bench.\n3. Weekdays.';
   const summary = 'Easy runs build endurance. Short strength work supports steady running.';
   const schedule = [
-    ['Mon', 'Easy run + drills'],
+    ['Mon', 'AM Easy run (build endurance) + PM Upper A — strength work'],
     ['Tue', 'Lift'],
     ['Wed', 'Easy run'],
     ['Thu', 'Lift'],
@@ -202,8 +202,13 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     assert.equal(screen.root.findAllByProps({ accessibilityLabel: label }).length, 0, label);
 
   assert.equal(input(screen, 'Send').props.disabled, true);
-  assert.equal(input(screen, 'Message to coach').props.placeholder, 'Reply…');
-  await act(async () => input(screen, 'Message to coach').props.onChangeText(followUp));
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Message to coach' }).length, 0);
+  const field = (i) => input(screen, `Answer ${i + 1}. ${questions[i]}`);
+  await act(async () => field(1).props.onChangeText('Dumbbells and a bench.'));
+  await act(async () => field(0).props.onChangeText('Keep lifting under 30 minutes.'));
+  await act(async () => field(2).props.onChangeText('Weekdays.'));
+  assert.equal(field(1).props.value, 'Dumbbells and a bench.');
+  assert.deepEqual(writes, ['consent', 'send']);
   assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Create week' }).length, 0);
   await act(async () => {
     press(screen, 'Send');
@@ -231,8 +236,16 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     assert.ok(thread.includes(heading));
   for (const [day, workout] of schedule) {
     assert.ok(thread.includes(day));
-    assert.ok(thread.includes(workout));
+    if (day !== 'Mon') assert.ok(thread.includes(workout));
   }
+  assert.ok(thread.includes('Easy run'));
+  assert.ok(thread.includes('Upper A'));
+  assert.doesNotMatch(text(screen), /build endurance\)|— strength work|AM Easy run|PM Upper A/);
+  assert.equal(
+    screen.root.findAllByProps({ accessibilityLabel: `Answer 1. ${questions[0]}` }).length,
+    0,
+  );
+  assert.equal(input(screen, 'Message to coach').props.placeholder, 'Reply…');
   assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'View full plan' }).length, 0);
   assert.equal(draft.proposedPlan, revised);
   assert.deepEqual(writes, ['consent', 'send', 'send']);
@@ -255,6 +268,98 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
   );
   await act(async () => press(screen, 'Session 1 on 2026-10-05'));
   assert.ok(screen.root.findAllByType('Text').some((node) => node.props.children === session.goal));
+});
+
+test('a proposal left open during the Sunday cutoff refreshes its start before any paid work', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { CoachingScreen } = await import('../src/features/coaching/CoachingScreen.tsx');
+  const draft = draftForCoaching();
+  draft.proposedPlan = 'Monday: Strength\nTuesday: Run';
+  draft.messages = [{ role: 'assistant', content: draft.proposedPlan, replyKind: 'proposal' }];
+  draft.starts = ['2026-10-05', '2026-10-12'];
+  const commands = [];
+  globalThis.fetch = async (_url, options) => {
+    if (options.method === 'POST') commands.push(JSON.parse(options.body));
+    return coachingReply(draft);
+  };
+  const screen = await mount(() =>
+    React.createElement(CoachingScreen, {
+      userId: 'sunday-cutoff',
+      accessToken: async () => 'synthetic-token',
+      onReview() {},
+    }),
+  );
+  t.after(async () => act(async () => screen.unmount()));
+  draft.starts = ['2026-10-12', '2026-10-19'];
+  await act(async () => {
+    press(screen, 'Create week');
+    await flush();
+  });
+  assert.deepEqual(commands, []);
+  assert.match(text(screen), /start date changed/);
+  assert.match(text(screen), /Oct 12/);
+  await act(async () => {
+    press(screen, 'Create week');
+    await flush();
+  });
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].start, '2026-10-12');
+});
+
+test('individual answers survive reopening, send together and stay with their original questions', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { CoachingScreen } = await import('../src/features/coaching/CoachingScreen.tsx');
+  const draft = draftForCoaching();
+  const questions = ['Which days?', 'What equipment?', 'Which activities?'];
+  const ask = (items) => ({
+    role: 'assistant',
+    replyKind: 'clarification',
+    questions: items,
+    content: items.map((question, i) => `${i + 1}. ${question}`).join('\n'),
+  });
+  draft.messages = [{ role: 'user', content: 'Plan my training.' }, ask(questions)];
+  const sent = [];
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith('/commands')) {
+      const command = JSON.parse(options.body);
+      sent.push(command.text);
+      draft.messages.push({ role: 'user', content: command.text }, ask(['How long?']));
+      draft.receipts.push({ id: command.operationId, kind: 'send', status: 'completed' });
+      draft.revision++;
+    }
+    return coachingReply(draft);
+  };
+  const open = () =>
+    mount(() =>
+      React.createElement(CoachingScreen, {
+        userId: 'clarification-recovery',
+        accessToken: async () => 'synthetic-token',
+        onReview: () => {},
+      }),
+    );
+  let screen = await open();
+  const equipment = 'Answer 2. What equipment?';
+  await act(async () => {
+    input(screen, equipment).props.onChangeText('A bench\nand dumbbells');
+    input(screen, 'Answer 3. Which activities?').props.onChangeText('Running');
+    await flush();
+  });
+  await act(async () => screen.unmount());
+  screen = await open();
+  t.after(async () => act(async () => screen.unmount()));
+  assert.deepEqual(sent, []);
+  assert.equal(input(screen, equipment).props.value, 'A bench\nand dumbbells');
+  assert.equal(input(screen, 'Answer 3. Which activities?').props.value, 'Running');
+  await act(async () => {
+    press(screen, 'Send');
+    press(screen, 'Send');
+    await flush();
+  });
+  assert.deepEqual(sent, ['2. A bench\nand dumbbells\n3. Running']);
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: equipment }).length, 0);
+  assert.equal(input(screen, 'Answer 1. How long?').props.value, '');
+  assert.equal(input(screen, 'Send').props.disabled, true);
+  assert.ok(text(screen).includes('Which activities?'));
 });
 
 test('older coaching proposals give faithful excerpts while saved clarification remains fully readable', async (t) => {

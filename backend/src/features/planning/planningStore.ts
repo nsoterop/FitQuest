@@ -66,7 +66,7 @@ import { catalog } from './activityCatalog.js';
 import {
   checkTimeZone,
   checkedSummary,
-  planDates,
+  planningDates,
   hasGoalSet,
   type TrainingSummary,
 } from './trainingSummary.js';
@@ -1208,7 +1208,7 @@ export function planningStore(pool: Pool, background = false, clock = () => new 
             s.revision,
             JSON.stringify(s.document),
             s.time_zone,
-            JSON.stringify(planDates(s.time_zone)),
+            JSON.stringify(planningDates(s.time_zone, clock())),
             catalog.version,
             !intakeAnswers(s.document),
             intakeAnswers(s.document) ? documentPlanVersion : null,

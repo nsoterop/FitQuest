@@ -1,11 +1,18 @@
 import { useDistanceUnits } from '../account/DistanceUnitPreference';
 import { NextWeek } from '../weekly-planning/NextWeek';
 import { LoadingProgress } from '../../components/LoadingProgress';
-import { hasHistoryConsent } from '../../../../backend/src/shared/progressConsent';
+import {
+  hasHistoryConsent,
+  historyConsentScope,
+  historyConsentVersion,
+} from '../../../../backend/src/shared/progressConsent';
 import { JournalScreen } from '../journal/JournalScreen';
 import {
   hasPlanningConsent,
   hasRecurringPlanningConsent,
+  planningConsentScope,
+  planningConsentVersion,
+  planningDisclosure,
   recurringConsentVersion,
   recurringConsentScope,
 } from '../../../../backend/src/shared/planningConsent';
@@ -110,7 +117,7 @@ function AccountTrainingScreen({
   useEffect(() => {
     if (tab === 'nutrition') setNutritionOpened(true);
   }, [tab]);
-  const calendarRefresh = useRef(() => {}),
+  const calendarRefresh = useRef((_fromAccount = false) => {}),
     calendarZone = useRef<string | undefined>(undefined);
   calendarZone.current = state?.summary?.timeZone;
   useEffect(() => {
@@ -241,8 +248,8 @@ function AccountTrainingScreen({
       }
     }
   }
-  calendarRefresh.current = () => {
-    if (!pending.current && !feedback.trim() && !journalOpen)
+  calendarRefresh.current = (fromAccount = false) => {
+    if (!pending.current && (fromAccount || !feedback.trim()) && !journalOpen)
       void run(async (request) => {
         await request('', 'GET');
       }, true);
@@ -250,7 +257,7 @@ function AccountTrainingScreen({
   useEffect(() => {
     if (refreshVersion) {
       generationIntent.current = null;
-      calendarRefresh.current();
+      calendarRefresh.current(true);
     }
   }, [refreshVersion]);
   const current = state?.plans.find(
@@ -384,6 +391,31 @@ function AccountTrainingScreen({
   const document = isDocumentVersion(shown?.schemaVersion);
   const calendar = document && shown?.reviewState === 'accepted';
   const permitted = hasPlanningConsent(state?.consent);
+  const needsHistory = !!shown?.weekStart && !hasHistoryConsent(state?.historyConsent);
+  const coachingStopped = !!state?.coaching && state.coachingSharing === false;
+  const needsUpdatePermission = document && (!permitted || needsHistory || coachingStopped);
+  function allowManualUpdates() {
+    if (!state || coachingStopped || blocked || inFlight) return;
+    void run(async (request) => {
+      // Manual revision permissions never enroll the account in automatic Sunday planning.
+      if (!permitted) {
+        const confirmed = await request('/consent', 'PUT', {
+          version: planningConsentVersion,
+          scope: planningConsentScope,
+          granted: true,
+          expectedRevision: state.consent?.revision ?? 0,
+        });
+        if (!hasPlanningConsent(confirmed.consent)) return;
+      }
+      if (needsHistory)
+        await request('/history-consent', 'PUT', {
+          version: historyConsentVersion,
+          scope: historyConsentScope,
+          granted: true,
+          expectedRevision: state.historyConsent?.revision ?? 0,
+        });
+    });
+  }
   const changeConsent = (granted: boolean) =>
     void run(async (request) => {
       if (!granted) generationIntent.current = null;
@@ -667,6 +699,40 @@ function AccountTrainingScreen({
                         : 'Acceptance makes no AI request.'}
                   </Text>
                   {!!feedback && button('Clear feedback', () => setFeedback(''), true, !!inFlight)}
+                  {needsUpdatePermission && !inFlight && !blocked && (
+                    <View style={{ gap: 8 }}>
+                      {coachingStopped ? (
+                        <>
+                          <Text style={styles.copy}>
+                            To update this week, allow sharing in your coaching conversation under
+                            Account → Sharing permission & coaching.
+                          </Text>
+                          {onAccount && button('Open Account', onAccount, true)}
+                        </>
+                      ) : (
+                        <>
+                          <Text style={styles.copy}>
+                            Allow OpenAI sharing for manual updates. This keeps your Sunday planning
+                            setting separate.
+                          </Text>
+                          {!permitted && <Text style={styles.small}>{planningDisclosure}</Text>}
+                          {needsHistory && (
+                            <Text style={styles.small}>
+                              This also permits sharing your workout results, session notes
+                              (including health or pain feedback) and body-weight history with
+                              OpenAI for planning. You can withdraw permission in Account.
+                            </Text>
+                          )}
+                          {button('Allow sharing for updates', allowManualUpdates, true)}
+                        </>
+                      )}
+                    </View>
+                  )}
+                  {!feedback.trim() && !inFlight && !needsUpdatePermission && !blocked && (
+                    <Text style={styles.small}>
+                      Enter what you want to change to update this week.
+                    </Text>
+                  )}
                   {button(
                     reviewJob?.status === 'failed' ? 'Retry changes' : 'Update this week',
                     () =>
@@ -687,11 +753,7 @@ function AccountTrainingScreen({
                         if (next?.planRevision !== shown.planRevision) setFeedback('');
                       }),
                     false,
-                    !feedback.trim() ||
-                      !!inFlight ||
-                      (document &&
-                        (!permitted ||
-                          (!!shown.weekStart && !hasHistoryConsent(state?.historyConsent)))),
+                    !feedback.trim() || !!inFlight || needsUpdatePermission,
                   )}
                   {shown.reviewState === 'draft' &&
                     !shown.outlineFirst &&

@@ -15,7 +15,7 @@ import { documentPlanVersion } from '../../shared/documentPlanContract.js';
 import type { Account } from '../account/auth.js';
 import { OnboardingError } from '../onboarding/onboardingError.js';
 import { catalog } from '../planning/activityCatalog.js';
-import { checkTimeZone, planDates } from '../planning/trainingSummary.js';
+import { checkTimeZone, planningDates } from '../planning/trainingSummary.js';
 import {
   coachingGoalPrompt,
   coachingProfilePromptVersion,
@@ -153,7 +153,7 @@ export function coachingService(
   const overdue = (operation: Operation) =>
     operation.status === 'pending' && operation.until <= clock().getTime();
   const starts = (draft: Draft) => {
-    const monday = planDates(draft.zone, clock())[0]!;
+    const monday = planningDates(draft.zone, clock())[0]!;
     return [monday, new Date(Date.parse(monday) + 7 * dayMs).toISOString().slice(0, 10)];
   };
   const latest = (draft: Draft) =>

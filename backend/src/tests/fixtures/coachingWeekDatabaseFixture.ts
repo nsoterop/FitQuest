@@ -271,6 +271,9 @@ Respond only with the weekly plan template proposal that we alter week by week a
             assert.match(question, new RegExp(questions.items.pattern));
             assert.doesNotMatch('Which days are', new RegExp(questions.items.pattern));
             assert.match(wire.instructions, /show them alone before offering a template/);
+            assert.match(wire.instructions, /only short workout names in schedule/);
+            assert.match(wire.instructions, /List every workout for the day in order/);
+            assert.match(wire.instructions, /separated by " \+ "/);
             startReply();
             return openReply;
           }
@@ -379,10 +382,11 @@ Respond only with the weekly plan template proposal that we alter week by week a
           };
         },
       };
+      let now = new Date('2026-12-20T20:59:59Z');
       const app = buildApp(false, {
         ...options,
         journal: journalStore(pool),
-        coaching: coachingService(pool, provider, () => new Date('2026-12-20T14:00:00Z')),
+        coaching: coachingService(pool, provider, () => now),
       });
       try {
         const headers = { authorization: 'Bearer coach' };
@@ -514,7 +518,19 @@ Respond only with the weekly plan template proposal that we alter week by week a
           ).statusCode,
           409,
         );
-        const start = revised.starts.at(-1)!;
+        assert.deepEqual(revised.starts, ['2026-12-14', '2026-12-21']);
+        now = new Date('2026-12-20T21:00:00Z');
+        const afterCutoff: CoachingView = (await get()).json().draft;
+        assert.deepEqual(afterCutoff.starts, ['2026-12-21', '2026-12-28']);
+        const stale = await post('commands', {
+          kind: 'week',
+          operationId: randomUUID(),
+          revision: revised.revision,
+          start: revised.starts[0]!,
+        });
+        assert.equal(stale.statusCode, 422);
+        assert.equal(calls.length, 3);
+        const start = afterCutoff.starts[0]!;
         dates = Array.from({ length: 7 }, (_, i) =>
           new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10),
         );

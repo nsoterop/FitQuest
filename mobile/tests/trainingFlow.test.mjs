@@ -2844,6 +2844,78 @@ test('Today follows saved session order, retains date on workout back, resets fo
   await act(async () => later.unmount());
 });
 
+test('manual week updates explain missing sharing and preserve feedback without enrolling or dispatching', async (t) => {
+  const { saved } = await batchDocumentState('accepted');
+  saved.coaching = true;
+  saved.coachingSharing = true;
+  saved.consent = null;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method !== 'GET') {
+      const body = JSON.parse(options.body);
+      requests.push([path, body]);
+      if (path === '/training/consent') {
+        assert.equal(body.version, 'openai-workout-nutrition-v1');
+        saved.consent = grantedPlanningConsent();
+      }
+      if (path === '/training/history-consent') {
+        assert.equal(body.version, 'openai-progress-v1');
+        saved.historyConsent = { ...body, revision: 1, updatedAt: '2026-10-05T12:00:00Z' };
+        delete saved.historyConsent.expectedRevision;
+      }
+    }
+    return { status: 200, json: async () => structuredClone(saved) };
+  };
+  const screen = await mountTraining();
+  t.after(async () => act(async () => screen.unmount()));
+  const feedback = 'Keep the run, shorten the lift.';
+  await act(async () => input(screen, 'Plan feedback').props.onChangeText(feedback));
+  assert.equal(input(screen, 'Update this week').props.disabled, true);
+  assert.match(text(screen), /manual updates/);
+  await act(async () => {
+    press(screen, 'Allow sharing for updates');
+    await flush();
+  });
+  assert.deepEqual(
+    requests.map(([path]) => path),
+    ['/training/consent'],
+  );
+  assert.equal(input(screen, 'Plan feedback').props.value, feedback);
+  assert.equal(input(screen, 'Update this week').props.disabled, false);
+  await act(async () => {
+    press(screen, 'Update this week');
+    await flush();
+  });
+  assert.equal(requests[1][0], '/training/review');
+  assert.equal(requests[1][1].feedback, feedback);
+  saved.plans[0].weekStart = saved.plans[0].dates[0];
+  await act(async () => {
+    screen.update(
+      React.createElement(TrainingScreen, {
+        initialTab: 'week',
+        userId: 'alice',
+        accessToken: async () => 'alice-token',
+        onClose() {},
+        refreshVersion: 1,
+      }),
+    );
+    await flush();
+  });
+  assert.equal(input(screen, 'Update this week').props.disabled, true);
+  assert.match(text(screen), /body-weight history/);
+  await act(async () => {
+    press(screen, 'Allow sharing for updates');
+    await flush();
+  });
+  assert.deepEqual(
+    requests.map(([path]) => path),
+    ['/training/consent', '/training/review', '/training/history-consent'],
+  );
+  assert.equal(input(screen, 'Update this week').props.disabled, false);
+  assert.equal(input(screen, 'Plan feedback').props.value, feedback);
+});
+
 test('unknown acceptance and stale changes block mutations until status read, preserve feedback, and never reveal draft prose', async () => {
   const { documentFixture } =
       await import('../../backend/src/tests/fixtures/documentPlanFixture.ts'),

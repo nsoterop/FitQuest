@@ -1,4 +1,4 @@
-import { planDates } from '../planning/trainingSummary.js';
+import { planningDates } from '../planning/trainingSummary.js';
 import { shiftDate } from './progressContext.js';
 function localStamp(zone: string, date: Date) {
   const p = Object.fromEntries(
@@ -19,10 +19,8 @@ function localStamp(zone: string, date: Date) {
 }
 // Only the latest eligible trigger is considered. Earlier missed weeks are never purchased.
 export function scheduledDates(zone: string, enabledAt: string, now = new Date()): string[] | null {
-  const week = planDates(zone, now),
-    stamp = localStamp(zone, now),
-    sunday = week[6]!;
-  const dates = stamp >= sunday + 'T21:00:00.000' ? week.map((d) => shiftDate(d, 7)) : week;
+  const dates = planningDates(zone, now);
+  const stamp = localStamp(zone, now);
   const trigger = shiftDate(dates[0]!, -1) + 'T21:00:00.000';
   return localStamp(zone, new Date(enabledAt)) <= trigger && stamp >= trigger ? dates : null;
 }
