@@ -6,7 +6,7 @@ import type { Pool } from 'pg';
 import { buildApp } from '../../app.js';
 import type { OnboardingProvider, ProviderResult } from '../../ai/onboardingProvider.js';
 import type { ProfileStore } from '../../features/account/profileStore.js';
-import { coachingReply } from '../../features/coaching/coachingProvider.js';
+import { coachingReply, formattedCoachingWeek } from '../../features/coaching/coachingProvider.js';
 import { coachingService } from '../../features/coaching/coaching.js';
 import { prepareDocument } from '../../features/planning/documentPlanning.js';
 import { planningService } from '../../features/planning/planning.js';
@@ -14,6 +14,7 @@ import { planningStore } from '../../features/planning/planningStore.js';
 import {
   coachingConsentVersion,
   coachingPlanExcerpt,
+  coachingTemplateSessions,
   isCoachingProposal,
   compactCoachingHeader,
   type CoachingView,
@@ -126,12 +127,12 @@ Respond only with the weekly plan template proposal that we alter week by week a
         'Short lifting sessions support trail climbing.',
       ];
       const schedule = {
-        Mon: 'Easy run + strength',
-        Tue: 'Mobility',
+        Mon: 'Easy run + Lower A',
+        Tue: 'Recovery',
         Wed: 'Rest',
-        Thu: 'Hills',
+        Thu: 'Rest',
         Fri: 'Rest',
-        Sat: 'Easy run',
+        Sat: 'Rest',
         Sun: 'Rest',
       };
       const proposal = { reply: { kind: 'proposal', summary, schedule } };
@@ -140,6 +141,20 @@ Respond only with the weekly plan template proposal that we alter week by week a
         schedule: Object.entries(schedule).map(([day, training]) => `${day}: ${training}`),
       };
       const revisedProposal = [...preview.schedule, '', ...preview.summary].join('\n');
+      const sessionsByDay = [['Easy run', 'Lower A'], ['Recovery'], [], [], [], [], []];
+      assert.deepEqual(
+        coachingTemplateSessions({
+          role: 'assistant',
+          content: revisedProposal,
+          templateOnly: true,
+          planPreview: preview,
+        }),
+        sessionsByDay,
+      );
+      assert.equal(
+        coachingTemplateSessions({ role: 'assistant', content: legacyProposal }),
+        undefined,
+      );
       assert.equal(coachingReply(clarification(question), 1).kind, 'clarification');
       const multilingual = 'トレーニングや活動の時間帯と曜日'.repeat(8) + '？';
       assert(Buffer.byteLength(multilingual) > 360);
@@ -192,9 +207,9 @@ Respond only with the weekly plan template proposal that we alter week by week a
         false,
       );
       const weekText = [
-        '### Monday — AM easy run',
+        '### Monday — Easy run',
         'Easy run: 20 minutes at conversational effort.',
-        '### Monday — PM lower',
+        '### Monday — Lower A',
         '| Exercise | Dose | Rest |',
         '| --- | --- | --- |',
         '| Step-up | 3 × 8–10 | 90 seconds |',
@@ -315,6 +330,8 @@ Respond only with the weekly plan template proposal that we alter week by week a
             );
             assert.match(wire.input[6].content, new RegExp(dates[0]!));
             assert.match(wire.input[6].content, new RegExp(dates[6]!));
+            assert.match(wire.input[6].content, /one separate workout with its own heading/);
+            assert.ok(wire.input[6].content.includes(JSON.stringify(sessionsByDay)));
             assert.match(wire.input[6].content, /warm-up and cooldown separately outside/);
             assert.match(wire.instructions, /per session or for the whole day/);
             assert.match(wire.instructions, /aim close to it without exceeding it/);
@@ -330,6 +347,8 @@ Respond only with the weekly plan template proposal that we alter week by week a
           }
           assert.equal(wire.text.format.name, 'coaching_week_v1');
           assert.equal(JSON.parse(wire.input).text, weekText);
+          assert.deepEqual(JSON.parse(wire.input).sessionsByDay, sessionsByDay);
+          assert.match(wire.instructions, /Keep same-day workouts separate/);
           assert.equal(JSON.parse(wire.input).reports.at(-1), equipment);
           assert.match(JSON.parse(wire.input).workoutExtras, /separately outside/);
           assert.equal(typeof wire.instructions, 'string');
@@ -349,7 +368,7 @@ Respond only with the weekly plan template proposal that we alter week by week a
           ) => ({
             title,
             goal: 'Practice comfortably',
-            timing: title.startsWith('AM') ? 'Morning' : null,
+            timing: title === 'Easy run' ? 'Morning' : null,
             durationMinutes: { min: 15, max: 30 },
             optional,
             exercises: [
@@ -360,26 +379,43 @@ Respond only with the weekly plan template proposal that we alter week by week a
               },
             ],
           });
-          return {
-            usage,
-            proposal: {
-              facts,
-              week: {
-                days: dates.map((date, index) => ({
-                  date,
-                  sessions:
-                    index === 0
-                      ? [
-                          session('AM easy run', 'Easy run', '20 minutes at conversational effort'),
-                          session('PM lower', 'Step-up', '3 × 8–10, rest 90 seconds'),
-                        ]
-                      : index === 1
-                        ? [session('Recovery', 'Walk', '15 minutes easy', true)]
-                        : [],
-                })),
-              },
+          const formatted = {
+            facts,
+            week: {
+              days: dates.map((date, index) => ({
+                date,
+                sessions:
+                  index === 0
+                    ? [
+                        session('Easy run', 'Easy run', '20 minutes at conversational effort'),
+                        session('Lower A', 'Step-up', '3 × 8–10, rest 90 seconds'),
+                      ]
+                    : index === 1
+                      ? [session('Recovery', 'Walk', '15 minutes easy', true)]
+                      : [],
+              })),
             },
           };
+          const merged = structuredClone(formatted);
+          const [first, second] = merged.week.days[0]!.sessions;
+          merged.week.days[0]!.sessions = [
+            {
+              ...first!,
+              title: 'Easy run + Lower A',
+              exercises: [...first!.exercises, ...second!.exercises],
+            },
+          ];
+          assert.throws(
+            () => formattedCoachingWeek(merged, { dates, text: weekText }, sessionsByDay),
+            { code: 'coaching_session_mismatch' },
+          );
+          const reversed = structuredClone(formatted);
+          reversed.week.days[0]!.sessions.reverse();
+          assert.throws(
+            () => formattedCoachingWeek(reversed, { dates, text: weekText }, sessionsByDay),
+            { code: 'coaching_session_mismatch' },
+          );
+          return { usage, proposal: formatted };
         },
       };
       let now = new Date('2026-12-20T20:59:59Z');
@@ -580,6 +616,10 @@ Respond only with the weekly plan template proposal that we alter week by week a
         assert.equal(accepted.statusCode, 200);
         const tracked = (await getTraining()).json().plans[0];
         assert.equal(tracked.reviewState, 'accepted');
+        assert.deepEqual(
+          tracked.documentPlan.days[0].sessions.map((s: { title: string }) => s.title),
+          sessionsByDay[0],
+        );
         assert.equal(
           tracked.documentPlan.days[0].sessions[1].exercises[0].prescription,
           '3 × 8–10, rest 90 seconds',

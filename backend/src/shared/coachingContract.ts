@@ -22,6 +22,32 @@ export type CoachingMessage = {
   planPreview?: CoachingPlanPreview;
 };
 
+// Use the same workout boundaries on the phone and when creating a trackable week.
+export function coachingWorkoutNames(training: string) {
+  const names = training
+    .split(/\s+\+\s+|\s*[;|]\s*|\s+\/\s+/)
+    .map((name) =>
+      name
+        .replace(/^(?:AM|PM|morning|evening)\s*[:–—-]?\s+/i, '')
+        .replace(/\s+[—–-]\s+.*$/, '')
+        .replace(/\s+\([^()]*\)$/, '')
+        .trim(),
+    )
+    .filter(Boolean);
+  return names.length ? names : [training];
+}
+
+export function coachingTemplateSessions(message: CoachingMessage | undefined) {
+  if (!message?.templateOnly || !message.planPreview) return;
+  const preview = compactCoachingPreview(message.planPreview);
+  if (!preview) return;
+  return preview.schedule.map((row) => {
+    const training = row.replace(/^\S+?\s*[:·–—-]\s*/, '');
+    const names = coachingWorkoutNames(training);
+    return names.length === 1 && /^rest$/i.test(names[0]!) ? [] : names;
+  });
+}
+
 export function compactCoachingPreview(value: unknown): CoachingPlanPreview | null {
   if (!value || typeof value !== 'object') return null;
   const { summary, schedule } = value as Record<string, unknown>;

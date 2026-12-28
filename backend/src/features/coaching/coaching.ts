@@ -6,6 +6,7 @@ import { reserveAI } from '../../ai/allowance.js';
 import type { OnboardingProvider, ProviderResult } from '../../ai/onboardingProvider.js';
 import {
   coachingPlanExcerpt,
+  coachingTemplateSessions,
   isCoachingProposal,
   type CoachingCommand,
   type CoachingReceipt,
@@ -196,7 +197,11 @@ export function coachingService(
 
   async function materialize(client: PoolClient, account: Account, draft: Draft, value: unknown) {
     if (!draft.week || !latest(draft)) throw new OnboardingError(409, 'coaching_week_required');
-    const { facts, week } = formattedCoachingWeek(value, draft.week);
+    const { facts, week } = formattedCoachingWeek(
+      value,
+      draft.week,
+      coachingTemplateSessions(draft.messages.at(-1)),
+    );
     await fresh(client, account);
     const id = randomUUID();
     await client.query(
@@ -313,6 +318,7 @@ export function coachingService(
         }
 
         const transcript = draft.messages.slice();
+        const sessionsByDay = coachingTemplateSessions(draft.messages.at(-1));
         let dates: string[] | undefined;
         if (command.kind === 'send') transcript.push({ role: 'user', content: command.text });
         if (command.kind === 'week') {
@@ -327,6 +333,9 @@ export function coachingService(
             role: 'user',
             content:
               `Turn this weekly template into detailed workouts for the first week, Monday ${dates[0]} through Sunday ${dates[6]}. Keep its training days, sessions, order and rest days. Use the constraints and preferences from our conversation.` +
+              (sessionsByDay
+                ? `\nUse the following session list in Monday–Sunday order. Write one separate workout with its own heading and exercises for each name, even on the same day. Keep the exact names and order. Empty lists are rest days. Never combine sessions.\n${JSON.stringify(sessionsByDay)}`
+                : '') +
               (command.extras
                 ? ` ${workoutExtras[command.extras]} Keep any more specific requests from our conversation.`
                 : ''),
@@ -338,6 +347,7 @@ export function coachingService(
           command.kind === 'format' && draft.week
             ? {
                 ...draft.week,
+                sessionsByDay,
                 workoutExtras: draft.weekExtras,
                 reports: draft.messages
                   .filter((message) => message.role === 'user')

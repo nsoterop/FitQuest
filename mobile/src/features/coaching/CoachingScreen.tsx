@@ -11,6 +11,7 @@ import {
   hasCoachingProposal,
   coachingDisclosure,
   coachingPlanExcerpt,
+  coachingWorkoutNames,
   isCoachingProposal,
   compactCoachingPreview,
   type CoachingCommand,
@@ -50,6 +51,8 @@ const errors: Record<string, string> = {
   budget_exhausted: 'The AI allowance could not cover this request.',
   interrupted: 'The request was interrupted. Your earlier work is saved.',
   invalid_coaching_week: 'The formatting could not be verified. The original week is still saved.',
+  coaching_session_mismatch:
+    'The workouts did not match the separate sessions in your template. Your original workouts are saved. Review them before trying again.',
   provider_error: 'The AI request did not finish. Your earlier work is saved.',
   incomplete: 'The AI response was incomplete. Your earlier work is saved.',
   refused: 'The AI could not complete the request. Your earlier work is saved.',
@@ -171,20 +174,6 @@ function QuestionField({
   );
 }
 
-function workoutNames(training: string) {
-  const names = training
-    .split(/\s+\+\s+|\s*[;|]\s*|\s+\/\s+/)
-    .map((name) =>
-      name
-        .replace(/^(?:AM|PM|morning|evening)\s*[:–—-]?\s+/i, '')
-        .replace(/\s+[—–-]\s+.*$/, '')
-        .replace(/\s+\([^()]*\)$/, '')
-        .trim(),
-    )
-    .filter(Boolean);
-  return names.length ? names : [training];
-}
-
 function CoachingTemplate({
   preview,
 }: {
@@ -212,7 +201,7 @@ function CoachingTemplate({
                 <>
                   <Text style={[ui.label, templateStyles.day]}>{columns[1]}</Text>
                   <View style={templateStyles.training}>
-                    {workoutNames(columns[2]!).map((name, i) => (
+                    {coachingWorkoutNames(columns[2]!).map((name, i) => (
                       <Text key={i} style={ui.copy}>
                         {name}
                       </Text>

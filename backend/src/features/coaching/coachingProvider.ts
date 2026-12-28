@@ -35,7 +35,13 @@ const schema = object({
   },
 });
 
-type FormatSource = { dates: string[]; text: string; reports: string[]; workoutExtras?: string };
+type FormatSource = {
+  dates: string[];
+  text: string;
+  reports: string[];
+  workoutExtras?: string;
+  sessionsByDay?: string[][];
+};
 export const coachingReplyName = 'coaching_template_v3';
 export const coachingQuestionLimit = 2;
 const { summaryLines, summaryLength, scheduleLength } = coachingPreviewLimits;
@@ -212,6 +218,11 @@ export function prepareCoaching(
           instructions: [
             athleteDataPolicy,
             'You only format a saved week. Use the seven provided dates in order. Preserve every session, workout order, rest day, exercise and dose, including each named strength superset exercise as its own row. Never replan, add options, supply missing numbers, or add nutrition. Copy exercise names and dose wording faithfully. Combine related table cells, including rest and effort, into the prescription. Preserve both sessions of a split day and distinguish optional recovery from a rest day with no planned session.',
+            ...(format.sessionsByDay
+              ? [
+                  'Use sessionsByDay as the exact ordered list of session titles for each day. Match each workout to its own session entry and copy its title exactly. Keep same-day workouts separate. Empty lists have no sessions. Never merge sessions or invent exercises to fill a missing workout.',
+                ]
+              : []),
             'Preserve stated session timing and durations. In the availability facts, retain explicit duration targets and time limits from the user reports, including whether it applies per session or per day and whether requested warm-ups or cooldowns count toward it. If workoutExtras is provided, retain the chosen treatment where applicable. More specific user instructions take precedence.',
             loggingInstruction,
             'Separately summarize user-reported constraints in facts, covering goals, availability, equipment, experience and limitations. Mark facts model_inference when summarized from reports and unknown when missing. Do not assume or invent facts.',
@@ -229,7 +240,7 @@ export function prepareCoaching(
               remainingQuestions
                 ? `At most ${remainingQuestions} clarification ${remainingQuestions === 1 ? 'round remains' : 'rounds remain'}. If the information is sufficient, propose the plan now.`
                 : 'The clarification limit is reached. Give a suitable weekly template with reasonable assumptions, or explain briefly if it cannot be provided. Do not ask more questions.',
-              'For proposal, put only short workout names in schedule. Use Rest for a rest day. List every workout for the day in order, separated by " + ", e.g. "Easy run + Upper A". Use concise names that distinguish the athlete’s split. Omit day names, times, descriptions, purposes, exercises, targets and commentary from the schedule. Explain why the template fits in two short sentences in summary. Respect the athlete’s constraints and exceptions.',
+              'For proposal, put only short workout names in schedule. Use Rest for a rest day. List every workout for the day in order, separated by " + ", e.g. "Upper A + Easy Run" means two separate sessions. Reserve " + " for separate sessions. Use one name for a combined workout. Use concise names that distinguish the athlete’s split. Omit day names, times, descriptions, purposes, exercises, targets and commentary from the schedule. Explain why the template fits in two short sentences in summary. Respect the athlete’s constraints and exceptions.',
               'For clarification, return the necessary questions as separate complete sentences in questions. Use at most four short questions in this round. Make each question understandable on its own and end it with a question mark. For unavailable, put only the short explanation in message and do not ask follow-up questions.',
             ].join('\n'),
             text: {
@@ -251,7 +262,11 @@ export function prepareCoaching(
   };
 }
 
-export function formattedCoachingWeek(value: unknown, source: { text: string; dates: string[] }) {
+export function formattedCoachingWeek(
+  value: unknown,
+  source: { text: string; dates: string[] },
+  sessionsByDay?: string[][],
+) {
   if (!value || typeof value !== 'object') throw new OnboardingError(422, 'invalid_coaching_week');
   const result = value as { week: { days?: unknown }; facts: unknown };
   const facts = checkedSummary(result.facts);
@@ -291,6 +306,17 @@ export function formattedCoachingWeek(value: unknown, source: { text: string; da
       .replace(/\s+/g, ' ')
       .trim();
   const numbers = (text: string) => normalized(text).match(/\d+(?:\.\d+)?/g) ?? [];
+  if (
+    sessionsByDay &&
+    week.days.some(({ sessions }, day) => {
+      const expected = sessionsByDay[day];
+      return (
+        sessions.length !== expected?.length ||
+        sessions.some((session, i) => normalized(session.title) !== normalized(expected[i]!))
+      );
+    })
+  )
+    throw new OnboardingError(422, 'coaching_session_mismatch');
   const original = normalized(source.text);
   const sourceNumbers = new Set(numbers(source.text));
   if (
