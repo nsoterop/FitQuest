@@ -1,6 +1,8 @@
-import { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
-import { Action, colors, ui } from '../../components/Design';
+import { useState, useRef } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { colors, ui } from '../../components/Design';
+import { CalendarSheet } from '../../components/CalendarSheet';
+import { shiftFoodDate } from '../../../../backend/src/shared/foodContract';
 import { Icon } from '../../components/Icon';
 
 type Props = {
@@ -11,105 +13,79 @@ type Props = {
   onOpenChange: (open: boolean) => void;
 };
 export function DiaryDatePicker({ date, today, disabled, onSelect, onOpenChange }: Props) {
-  const [month, setMonth] = useState<string>();
-  const first = new Date((month ?? date.slice(0, 7)) + '-01T12:00:00Z');
-  const move = (delta: number) => {
-    const next = new Date(first);
-    next.setUTCMonth(next.getUTCMonth() + delta);
-    setMonth(next.toISOString().slice(0, 7));
-  };
-  const days = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const trigger = useRef<View>(null);
+  const [open, setOpen] = useState(false);
   const selected = new Date(date + 'T12:00:00Z');
-  return (
-    <>
+  const close = () => {
+    setOpen(false);
+    onOpenChange(false);
+  };
+  const arrow = (delta: number) => {
+    const name = (delta === -1 ? 'Previous ' : 'Next ') + 'day';
+    const blocked = disabled || (delta < 0 ? date <= '2000-01-01' : date >= today);
+    return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Change diary date"
-        accessibilityState={{ expanded: !!month, disabled }}
-        accessibilityValue={{ text: date }}
-        disabled={disabled}
-        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-        onPress={() => {
-          onOpenChange(!month);
-          setMonth(month ? undefined : date.slice(0, 7));
-        }}
+        accessibilityLabel={name}
+        accessibilityState={{ disabled: blocked }}
+        disabled={blocked}
+        style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+        onPress={() => onSelect(shiftFoodDate(date, delta))}
       >
-        <Icon name="calendar-days" color={colors.action} />
-        <Text style={ui.label}>
-          {selected.toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-            timeZone: 'UTC',
-          })}
-        </Text>
-        <Icon name="chevron-down" color={colors.action} />
+        <Icon
+          name={delta < 0 ? 'chevron-left' : 'chevron-right'}
+          color={blocked ? '#A8B0BE' : colors.action}
+        />
       </Pressable>
-      {month && (
-        <View style={{ gap: 6 }}>
-          <View style={ui.row}>
-            <Action
-              label="Previous month"
-              secondary
-              compact
-              disabled={month <= '2000-01'}
-              onPress={() => move(-1)}
-            />
-            <Action
-              label="Next month"
-              secondary
-              compact
-              disabled={month >= today.slice(0, 7)}
-              onPress={() => move(1)}
-            />
-          </View>
-          <Text style={ui.label}>
-            {first.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}
+    );
+  };
+  return (
+    <>
+      <View style={[ui.row, { flexWrap: 'nowrap', gap: 6 }]}>
+        {arrow(-1)}
+        <Pressable
+          ref={trigger}
+          accessibilityRole="button"
+          accessibilityLabel="Change diary date"
+          accessibilityState={{ expanded: open, disabled }}
+          accessibilityValue={{ text: date }}
+          disabled={disabled}
+          style={{
+            minHeight: 44,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            flex: 1,
+            justifyContent: 'center',
+          }}
+          onPress={() => {
+            onOpenChange(!open);
+            setOpen(!open);
+          }}
+        >
+          <Icon name="calendar-days" color={colors.action} />
+          <Text style={[ui.item, { flexShrink: 1 }]}>
+            {date === today ? 'Today, ' : ''}
+            {selected.toLocaleDateString('en-US', {
+              month: 'long',
+              day: 'numeric',
+              ...(date.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}),
+              timeZone: 'UTC',
+            })}
           </Text>
-          <ScrollView horizontal keyboardShouldPersistTaps="handled">
-            <View style={{ width: 308, flexDirection: 'row', flexWrap: 'wrap' }}>
-              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
-                <Text key={day} style={[ui.label, { width: 44, textAlign: 'center' }]}>
-                  {day}
-                </Text>
-              ))}
-              {Array.from({ length: first.getUTCDay() }, (_, i) => (
-                <View key={i} style={{ width: 44 }} />
-              ))}
-              {Array.from({ length: days }, (_, i) => {
-                const day = month + '-' + String(i + 1).padStart(2, '0');
-                return (
-                  <Pressable
-                    key={day}
-                    accessibilityRole="button"
-                    accessibilityLabel={day === today ? `Today, ${day}` : day}
-                    accessibilityState={{
-                      selected: day === date,
-                      disabled: disabled || day > today,
-                    }}
-                    disabled={disabled || day > today}
-                    style={{
-                      width: 44,
-                      minHeight: 44,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      borderRadius: 8,
-                      backgroundColor: day === date ? colors.actionWash : colors.surface,
-                      opacity: day > today ? 0.4 : 1,
-                    }}
-                    onPress={() => {
-                      onSelect(day);
-                      setMonth(undefined);
-                      onOpenChange(false);
-                    }}
-                  >
-                    <Text style={ui.label}>{i + 1}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </ScrollView>
-        </View>
+          <Icon name="chevron-down" color={colors.action} />
+        </Pressable>
+        {arrow(1)}
+      </View>
+      {open && (
+        <CalendarSheet
+          date={date}
+          today={today}
+          trigger={trigger}
+          disabled={disabled}
+          onSelect={onSelect}
+          onClose={close}
+        />
       )}
     </>
   );

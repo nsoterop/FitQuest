@@ -5,17 +5,19 @@ import {
   supersetComponentName,
   isSupersetResult,
 } from '../../../../backend/src/shared/strengthSuperset';
+import { convertDistance, distanceNumber } from '../account/distanceUnits';
 import { useDistanceUnits } from '../account/DistanceUnitPreference';
 import { deviceZone, displayJournalDate, useJournalZone } from './journalDate';
 import { useWeightUnits } from '../account/WeightUnitPreference';
 import { weightNumber, type WeightUnit } from '../account/weightUnits';
 import { ExercisePrescription, exerciseDisplayName } from '../../components/ExercisePrescription';
+import { Sheet } from '../../components/Sheet';
 import { Icon } from '../../components/Icon';
 import { ExerciseInfo } from '../../components/ExerciseInfo';
 import { groupSupersetRows, SupersetCard } from '../../components/SupersetCard';
 import { WorkoutMarkdown } from '../training/WorkoutMarkdown';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, Keyboard, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { Action, Notice, Page, colors, ui } from '../../components/Design';
 import { operationId } from '../onboarding/onboardingApi';
 import {
@@ -63,7 +65,7 @@ type Access = {
   onSessionEnded?: () => void;
   onBack: () => void;
 };
-import { JournalField } from './JournalField';
+import { JournalField, PerformedDate } from './JournalField';
 export { JournalField } from './JournalField';
 const modeLabel = {
   weighted_reps: 'Weight and reps',
@@ -79,6 +81,7 @@ export function JournalScreen(
     journalId?: string;
     draftKey?: string;
     repeat?: boolean;
+    initialExercise?: number;
   },
 ) {
   return (
@@ -103,12 +106,22 @@ function JournalEditor({
   journalId,
   draftKey,
   repeat = false,
-}: Access & { source?: JournalSource; journalId?: string; draftKey?: string; repeat?: boolean }) {
+  initialExercise,
+}: Access & {
+  initialExercise?: number;
+  source?: JournalSource;
+  journalId?: string;
+  draftKey?: string;
+  repeat?: boolean;
+}) {
   const { unit } = useWeightUnits();
   const { unit: distanceUnit, ready: distanceReady } = useDistanceUnits();
   const zone = useJournalZone();
   const unitRef = useRef(unit);
   unitRef.current = unit;
+  const [expanded, setExpanded] = useState<number | null | undefined>(initialExercise);
+  const menuTrigger = useRef<View>(null);
+  const menuButtons = useRef(new Map<string, View>());
   const [draft, setDraft] = useState<JournalDraft | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -129,7 +142,7 @@ function JournalEditor({
   const token = useRef(accessToken);
   token.current = accessToken;
   const dimensions = useWindowDimensions();
-  const stacked = dimensions.width < 400 || dimensions.fontScale > 1.1;
+  const stacked = dimensions.width < 312 || dimensions.fontScale > 1.2;
   const paint = (d: JournalDraft) => {
     current.current = d;
     if (live.current) setDraft(d);
@@ -553,6 +566,10 @@ function JournalEditor({
   function finishSession() {
     const d = current.current;
     if (!d?.document || (d.document.run && projectRun(d.document.run, d.fields).unfinished)) return;
+    if (hasHiddenSets) {
+      setExpanded(undefined);
+      return;
+    }
     change({ ...finishVisibleSets(d, unitRef.current), finishRequested: true });
     if (!lock.current) void save();
   }
@@ -707,6 +724,23 @@ function JournalEditor({
     exerciseResults.filter((row) => !supersetParent.has(row.id)),
     (row) => snapshotRows.get(row.id)?.name ?? '',
   );
+  function showSets(row: JournalResult, label?: string) {
+    return (
+      !editable ||
+      expanded === undefined ||
+      doc?.results.indexOf(row) === expanded ||
+      row.mode === 'completion' ||
+      !!row.swap ||
+      row.removed ||
+      !!row.notes ||
+      !!supersetMembers.get(row.id)?.length ||
+      !!label ||
+      !!draft?.finishRequested
+    );
+  }
+  const hasHiddenSets = exerciseBlocks.some((block) =>
+    block.rows.some(({ row, label }) => !showSets(row, label)),
+  );
   function renderExercise(
     r: JournalResult,
     doc: JournalDocument,
@@ -738,22 +772,35 @@ function JournalEditor({
       r.completed !== null ||
       r.groups.some((g) => g.confirmed || g.reps !== null || g.weight !== null || g.sets !== 1) ||
       Object.entries(draft.fields).some(([key, raw]) => key.startsWith(r.id + ':') && raw.trim());
+    const position = doc.results.indexOf(r);
+    const isExpanded = showSets(r, label);
     const replacementLabel =
       r.swap && label && !r.swap.from ? label.replace(/· .+$/, () => '· ' + actual) : actual;
     return (
       <View
         key={r.id}
         style={{
-          gap: 10,
-          paddingVertical: 16,
+          gap: 4,
+          paddingVertical: 7,
           borderBottomWidth: lastInCard ? 0 : 1,
           borderColor: colors.line,
         }}
       >
-        <View style={ui.row}>
-          <Text accessibilityRole="header" style={[ui.section, { flex: 1 }]}>
-            {exerciseDisplayName(r.swap ? replacementLabel : (label ?? r.name))}
-          </Text>
+        <View style={[ui.row, { flexWrap: 'nowrap', gap: 0 }]}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text accessibilityRole="header" style={ui.item}>
+              {exerciseDisplayName(r.swap ? replacementLabel : (label ?? r.name))}
+            </Text>
+            {r.swap ? (
+              <Text style={ui.copy}>Swapped from {progressName(r.name)}</Text>
+            ) : (
+              <ExercisePrescription
+                prescription={original?.prescription}
+                target={original?.target}
+                hint={loggingFor(draft.journal!, r.id, r)}
+              />
+            )}
+          </View>
           <ExerciseInfo
             name={actual}
             prescription={
@@ -770,12 +817,18 @@ function JournalEditor({
           {editable && (
             <Pressable
               accessibilityRole="button"
+              ref={(node) => {
+                if (node) menuButtons.current.set(r.id, node);
+                else menuButtons.current.delete(r.id);
+              }}
               accessibilityLabel={`Options for ${actual}`}
               accessibilityState={{ expanded: menu === r.id, disabled: blocked }}
               disabled={blocked}
               onPress={() => {
+                Keyboard.dismiss();
+                menuTrigger.current = menuButtons.current.get(r.id) ?? null;
                 setSwapping(null);
-                setMenu(menu === r.id ? null : r.id);
+                setMenu(r.id);
               }}
               style={{
                 minHeight: 44,
@@ -787,16 +840,29 @@ function JournalEditor({
               <Icon name="ellipsis" />
             </Pressable>
           )}
+          {editable &&
+            r.mode !== 'completion' &&
+            !label &&
+            !r.swap &&
+            !r.removed &&
+            !r.notes &&
+            !draft.finishRequested && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={actual + ' sets'}
+                accessibilityState={{ expanded: isExpanded }}
+                onPress={() => setExpanded(isExpanded ? null : position)}
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Icon name={isExpanded ? 'chevron-up' : 'chevron-down'} color={colors.ink} />
+              </Pressable>
+            )}
         </View>
-        {r.swap ? (
-          <Text style={ui.copy}>Swapped from {progressName(r.name)}</Text>
-        ) : (
-          <ExercisePrescription
-            prescription={original?.prescription}
-            target={original?.target}
-            hint={loggingFor(draft.journal!, r.id, r)}
-          />
-        )}
         {superset &&
           r.mode === 'completion' &&
           addingStrength !== r.id &&
@@ -866,49 +932,66 @@ function JournalEditor({
             />
           </>
         )}
-        {menu === r.id && canSwap && swapping !== r.id && (
-          <Action label="Swap exercise" secondary onPress={() => setSwapping(r.id)} />
-        )}
-        {menu === r.id && swapping === r.id && canSwap && (
-          <ExerciseSwap
-            row={r}
-            hasEntries={hasEntries}
-            canSplit={doc.results.length < 96}
-            accessToken={accessToken}
-            onSessionEnded={onSessionEnded}
-            onSwap={(name, split) => swapExercise(r, name, split)}
-            onCancel={() => {
+        {menu === r.id && (
+          <Sheet
+            visible
+            title={actual}
+            trigger={menuTrigger}
+            onClose={() => {
               setSwapping(null);
               setMenu(null);
             }}
-          />
-        )}
-        {menu === r.id && swapping !== r.id && !blocked && (
-          <>
-            <Text style={ui.label}>Change input type · entered values are retained</Text>
-            {loggingModes.map((mode) => (
-              <Action
-                key={mode}
-                label={modeLabel[mode]}
-                accessibilityLabel={`${actual}: ${modeLabel[mode]}`}
-                secondary
-                disabled={blocked}
-                onPress={() => {
-                  rowChange(r.id, (row) => (row.mode = mode));
+          >
+            {canSwap && swapping !== r.id && (
+              <Action label="Swap exercise" secondary onPress={() => setSwapping(r.id)} />
+            )}
+            {swapping === r.id && canSwap && (
+              <ExerciseSwap
+                row={r}
+                hasEntries={hasEntries}
+                canSplit={doc.results.length < 96}
+                accessToken={accessToken}
+                onSessionEnded={onSessionEnded}
+                onSwap={(name, split) => swapExercise(r, name, split)}
+                onCancel={() => {
+                  setSwapping(null);
                   setMenu(null);
                 }}
               />
-            ))}
-            <Action
-              label={r.removed ? 'Restore exercise' : 'Remove exercise'}
-              accessibilityLabel={
-                r.removed ? `Restore ${actual}` : `Remove ${actual} from this log`
-              }
-              secondary
-              disabled={blocked}
-              onPress={() => rowChange(r.id, (row) => (row.removed = !row.removed))}
-            />
-          </>
+            )}
+            {swapping !== r.id && !blocked && (
+              <>
+                <Text style={ui.label}>Change input type · entered values are retained</Text>
+                {loggingModes.map((mode) => (
+                  <Action
+                    key={mode}
+                    label={modeLabel[mode]}
+                    accessibilityLabel={`${actual}: ${modeLabel[mode]}`}
+                    secondary={mode !== r.mode}
+                    selected={mode === r.mode}
+                    disabled={blocked}
+                    onPress={() => {
+                      setExpanded(position);
+                      rowChange(r.id, (row) => (row.mode = mode));
+                      setMenu(null);
+                    }}
+                  />
+                ))}
+                <Action
+                  label={r.removed ? 'Restore exercise' : 'Remove exercise'}
+                  accessibilityLabel={
+                    r.removed ? `Restore ${actual}` : `Remove ${actual} from this log`
+                  }
+                  secondary
+                  disabled={blocked}
+                  onPress={() => {
+                    rowChange(r.id, (row) => (row.removed = !row.removed));
+                    setMenu(null);
+                  }}
+                />
+              </>
+            )}
+          </Sheet>
         )}
         {r.removed ? (
           <>
@@ -924,16 +1007,18 @@ function JournalEditor({
             )}
           </>
         ) : (
-          <JournalExercise
-            result={performed}
-            showCompletion={!members.some((row) => !row.removed)}
-            hint={loggingFor(draft.journal!, r.id, r)}
-            fields={draft.fields}
-            showRecommendations={doc.outcome === 'in_progress' || !!draft.finishRequested}
-            disabled={blocked}
-            onField={fieldChange}
-            onChange={(fn) => rowChange(r.id, fn)}
-          />
+          isExpanded && (
+            <JournalExercise
+              result={performed}
+              showCompletion={!members.some((row) => !row.removed)}
+              hint={loggingFor(draft.journal!, r.id, r)}
+              fields={draft.fields}
+              showRecommendations={doc.outcome === 'in_progress' || !!draft.finishRequested}
+              disabled={blocked}
+              onField={fieldChange}
+              onChange={(fn) => rowChange(r.id, fn)}
+            />
+          )
         )}
       </View>
     );
@@ -950,6 +1035,7 @@ function JournalEditor({
           : onBack
       }
       backLabel="Back"
+      context="Workout log"
       scrollKey="journal-editor"
       footer={
         editingSaved && editable && draft ? (
@@ -967,11 +1053,46 @@ function JournalEditor({
               onPress={() => void save()}
             />
           </View>
+        ) : doc && !editable ? (
+          <View style={ui.actions}>
+            <Action label="Edit log" onPress={() => setEditable(true)} />
+          </View>
+        ) : doc && !editingSaved && doc.outcome === 'in_progress' ? (
+          <View style={ui.actions}>
+            {!runOnly && (
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <View
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderWidth: 1,
+                    borderRadius: 4,
+                    borderColor: '#5576D8',
+                    backgroundColor: '#F1F4FF',
+                    borderStyle: 'dashed',
+                  }}
+                />
+                <Text style={[ui.supporting, { flex: 1 }]}>
+                  {hasHiddenSets
+                    ? 'Review all sets first. Dashed fields are suggested values.'
+                    : 'Finish records the values shown, including dashed suggestions. Clear or remove skipped sets.'}
+                </Text>
+              </View>
+            )}
+            <Action
+              label={hasHiddenSets ? 'Review all sets' : 'Finish session'}
+              disabled={!editable || runUnfinished}
+              onPress={finishSession}
+            />
+          </View>
         ) : undefined
       }
     >
       <View style={ui.row}>
-        <Text accessibilityRole="header" style={[ui.title, { flex: 1 }]}>
+        <Text
+          accessibilityRole="header"
+          style={[ui.title, { flex: 1, fontSize: 27, lineHeight: 32 }]}
+        >
           {doc?.title ?? 'Opening workout…'}
         </Text>
         {(runDetails || titleMarkdown) && doc && (
@@ -990,7 +1111,11 @@ function JournalEditor({
         )}
       </View>
       {runOnly && runTargets}
-      {doc && !editable && <Action label="Edit log" secondary onPress={() => setEditable(true)} />}
+      {doc && !editable && (
+        <Text style={[ui.label, { color: '#166534' }]}>
+          {doc.outcome === 'finished' ? 'Finished' : doc.outcome.replace('_', ' ')}
+        </Text>
+      )}
       {!!error && <Notice error>{error}</Notice>}
       {error.includes('device') && draft && (
         <Action
@@ -1070,8 +1195,8 @@ function JournalEditor({
                 />
               </View>
             ))}
-          <JournalField
-            label="Performed date (YYYY-MM-DD)"
+          <PerformedDate
+            today={journalToday(zone)}
             value={displayJournalDate(doc, zone)}
             disabled={blocked}
             onChange={(performedDate) =>
@@ -1098,9 +1223,8 @@ function JournalEditor({
               targets={!runOnly && runTargets}
               onClear={clearRun}
             />
-          ) : editable ? (
-            <Action label="Add run" secondary disabled={blocked} onPress={() => setRunOpen(true)} />
-          ) : hasRun &&
+          ) : !editable &&
+            hasRun &&
             (plannedRunRows.length > 0 ||
               (savedRun && (savedRun.distance !== null || savedRun.elapsedSeconds !== null))) ? (
             <SavedRun
@@ -1162,6 +1286,9 @@ function JournalEditor({
               </SupersetCard>
             );
           })}
+          {editable && !showRunEditor && (
+            <Action label="Add run" link disabled={blocked} onPress={() => setRunOpen(true)} />
+          )}
           {!draft.source && (
             <JournalField
               label="Workout name"
@@ -1207,7 +1334,7 @@ function JournalEditor({
             ) : (
               <Action
                 label="Add activity"
-                secondary
+                link
                 disabled={blocked || doc.results.length >= 96}
                 onPress={() => setAdding(true)}
               />
@@ -1221,10 +1348,9 @@ function JournalEditor({
                 disabled={blocked}
                 onChange={(notes) => documentChange({ notes })}
               />
-              <Text style={ui.copy}>
-                Changes, substitutions, difficulty, pain or anything else. Saving notes makes no AI
-                request. With your explicit planning permission, future plans can share these notes,
-                including health feedback, with OpenAI.
+              <Text style={ui.supporting}>
+                Saving notes uses no AI. Future plans can share notes, including health feedback,
+                with OpenAI only with your permission.
               </Text>
             </>
           ) : (
@@ -1238,24 +1364,10 @@ function JournalEditor({
               onPress={() => void save()}
             />
           )}
-          {!editingSaved && !runOnly && (
-            <Text style={ui.copy}>
-              Finish records the values shown. Clear or remove sets you didn’t do; enter one number
-              for any range.
-            </Text>
-          )}
           {!!notice && (
             <Text accessibilityLiveRegion="polite" style={ui.copy}>
               {notice}
             </Text>
-          )}
-          {doc.outcome === 'in_progress' && (
-            <Action
-              label="Finish session"
-              secondary
-              disabled={!editable || runUnfinished}
-              onPress={finishSession}
-            />
           )}
         </>
       )}
@@ -1267,6 +1379,7 @@ export function JournalHistory(props: Access) {
 }
 function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: Access) {
   const zone = useJournalZone();
+  const { unit: distanceUnit } = useDistanceUnits();
   const [list, setList] = useState<JournalList>({ items: [], nextOffset: null }),
     [drafts, setDrafts] = useState<JournalDraft[]>([]),
     [error, setError] = useState(''),
@@ -1359,14 +1472,36 @@ function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: 
           key={j.id}
           style={{ gap: 5, paddingVertical: 10, borderBottomWidth: 1, borderColor: colors.line }}
         >
-          <Action
-            label={`Open ${j.title} · ${displayJournalDate(j, zone)}`}
-            secondary
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={'Open ' + j.title + ' · ' + displayJournalDate(j, zone)}
+            accessibilityValue={
+              j.run
+                ? {
+                    text:
+                      distanceNumber(convertDistance(j.run.distance, j.run.unit, distanceUnit)) +
+                      ' ' +
+                      distanceUnit,
+                  }
+                : undefined
+            }
             onPress={() => setSelected({ journalId: j.id })}
-          />
-          <Text style={ui.copy}>
-            {j.outcome.replace('_', ' ')} · revision {j.revision}
-          </Text>
+            style={[ui.row, { flexWrap: 'nowrap', minHeight: 56 }]}
+          >
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={ui.item}>{j.title}</Text>
+              <Text style={ui.supporting}>
+                {displayJournalDate(j, zone)} · {j.outcome.replace('_', ' ')}
+              </Text>
+            </View>
+            {j.run && (
+              <Text style={ui.item}>
+                {distanceNumber(convertDistance(j.run.distance, j.run.unit, distanceUnit))}{' '}
+                {distanceUnit}
+              </Text>
+            )}
+            <Icon name="chevron-right" color={colors.action} />
+          </Pressable>
         </View>
       ))}
       {!list.items.length && !loading && <Text style={ui.copy}>No saved workout logs yet.</Text>}

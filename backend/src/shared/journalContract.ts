@@ -86,6 +86,7 @@ export type JournalList = {
     performedDate: string;
     performedAt?: string | null;
     outcome: JournalDocument['outcome'];
+    run?: { distance: number; unit: RunDistanceUnit };
     updatedAt: string;
   }[];
   nextOffset: number | null;

@@ -4,43 +4,57 @@ import brandMark from '../../assets/branding/mark.png';
 import { Icon, type IconName } from './Icon';
 import { ConversationScrollView } from './ConversationScrollView';
 export const colors = {
-  canvas: '#F2F3F5',
+  canvas: '#F3F5F8',
   surface: '#FFFFFF',
   ink: '#191B20',
   muted: '#626670',
   action: '#244DE5',
   actionWash: '#EDF1FF',
-  hero: '#22262E',
+  hero: '#1C2230',
   highlight: '#DCFA7A',
-  line: '#DCDFE4',
+  line: '#E4E6EB',
   error: '#9B302C',
 };
 export const ui = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.surface },
   content: {
     flexGrow: 1,
-    paddingHorizontal: 22,
-    paddingTop: 20,
-    paddingBottom: 28,
+    paddingHorizontal: 20,
+    paddingTop: 4,
+    paddingBottom: 18,
     width: '100%',
     maxWidth: 640,
     alignSelf: 'center',
-    gap: 18,
+    gap: 12,
   },
   title: {
-    fontSize: 36,
+    fontSize: 35,
     lineHeight: 40,
-    letterSpacing: -1.3,
+    letterSpacing: -1.45,
     fontWeight: '800',
     color: colors.ink,
   },
-  section: { fontSize: 20, lineHeight: 26, fontWeight: '700', color: colors.ink },
-  copy: { fontSize: 16, lineHeight: 25, color: colors.muted },
-  label: { fontSize: 13, lineHeight: 19, fontWeight: '600', color: colors.ink },
+  section: {
+    fontSize: 22,
+    lineHeight: 26,
+    letterSpacing: -0.65,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  copy: { fontSize: 16, lineHeight: 23, letterSpacing: -0.15, color: colors.muted },
+  label: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: colors.ink },
+  supporting: { fontSize: 14, lineHeight: 19, color: colors.muted },
+  item: {
+    fontSize: 16,
+    lineHeight: 21,
+    letterSpacing: -0.25,
+    fontWeight: '600',
+    color: colors.ink,
+  },
   eyebrow: {
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 17,
-    letterSpacing: 1.3,
+    letterSpacing: 1,
     fontWeight: '700',
     color: colors.muted,
     textTransform: 'uppercase',
@@ -48,11 +62,12 @@ export const ui = StyleSheet.create({
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderColor: '#9399A4',
-    borderRadius: 7,
-    padding: 12,
+    borderColor: '#8793A8',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     fontSize: 16,
-    lineHeight: 24,
+    lineHeight: 22,
     color: colors.ink,
     backgroundColor: colors.surface,
   },
@@ -60,23 +75,36 @@ export const ui = StyleSheet.create({
     minHeight: 52,
     flexDirection: 'row',
     gap: 8,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderRadius: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 15,
     backgroundColor: colors.action,
     alignItems: 'center',
     justifyContent: 'center',
   },
   buttonText: {
-    fontSize: 16,
-    lineHeight: 23,
+    fontSize: 17,
+    lineHeight: 22,
+    letterSpacing: -0.25,
     fontWeight: '600',
     color: '#fff',
     textAlign: 'center',
   },
-  secondary: { backgroundColor: colors.actionWash, borderWidth: 1, borderColor: '#B6C4F5' },
+  secondary: { backgroundColor: colors.actionWash },
   secondaryText: { color: colors.action },
-  disabled: { opacity: 0.45 },
+  disabled: { opacity: 0.5 },
+  link: { color: colors.action, fontWeight: '600', fontSize: 15, lineHeight: 20 },
+  choice: { minHeight: 52, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: '#8793A8' },
+  selected: { backgroundColor: colors.actionWash, borderColor: colors.action },
+  actions: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 10,
+    gap: 8,
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -88,8 +116,7 @@ export const ui = StyleSheet.create({
   panel: {
     padding: 16,
     backgroundColor: colors.actionWash,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.action,
+    borderRadius: 15,
     gap: 8,
   },
   error: { color: colors.error, fontSize: 16, lineHeight: 24 },
@@ -97,7 +124,7 @@ export const ui = StyleSheet.create({
     backgroundColor: colors.canvas,
     paddingHorizontal: 8,
     paddingVertical: 5,
-    borderRadius: 4,
+    borderRadius: 8,
     color: colors.muted,
     fontSize: 12,
     lineHeight: 18,
@@ -113,6 +140,9 @@ export function Action({
   accessibilityLabel,
   compact = false,
   selected,
+  expanded,
+  link = false,
+  danger = false,
 }: {
   label: string;
   onPress: () => void;
@@ -123,7 +153,11 @@ export function Action({
   accessibilityLabel?: string;
   compact?: boolean;
   selected?: boolean;
+  expanded?: boolean;
+  link?: boolean;
+  danger?: boolean;
 }) {
+  const accent = secondary || link;
   return (
     <Pressable
       accessibilityRole="button"
@@ -132,14 +166,24 @@ export function Action({
         disabled: disabled || busy,
         busy,
         ...(selected === undefined ? {} : { selected }),
+        ...(expanded === undefined ? {} : { expanded }),
       }}
       disabled={disabled || busy}
       onPress={onPress}
       style={({ pressed }) => [
         ui.button,
         secondary && ui.secondary,
+        danger && { backgroundColor: colors.error },
+        link && {
+          minHeight: 44,
+          minWidth: 44,
+          paddingHorizontal: 0,
+          backgroundColor: 'transparent',
+          alignSelf: 'flex-start',
+        },
         compact && {
           alignSelf: 'flex-start',
+          minWidth: 44,
           minHeight: 44,
           paddingVertical: 10,
           paddingHorizontal: 14,
@@ -147,8 +191,10 @@ export function Action({
         (disabled || busy || pressed) && ui.disabled,
       ]}
     >
-      {icon && <Icon name={icon} color={secondary ? colors.action : colors.surface} />}
-      <Text style={[ui.buttonText, secondary && ui.secondaryText, { flexShrink: 1 }]}>{label}</Text>
+      {icon && <Icon name={icon} color={accent ? colors.action : colors.surface} />}
+      <Text style={[ui.buttonText, accent && ui.secondaryText, link && ui.link, { flexShrink: 1 }]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -210,10 +256,13 @@ export function Page({
           <Text style={styles.context}>{context}</Text>
         ) : null}
       </View>
-      <ConversationScrollView key={scrollKey} contentContainerStyle={ui.content}>
+      <ConversationScrollView
+        key={scrollKey}
+        contentContainerStyle={ui.content}
+        footer={footer && <View style={styles.footer}>{footer}</View>}
+      >
         {children}
       </ConversationScrollView>
-      {footer && <View style={styles.footer}>{footer}</View>}
     </View>
   );
 }
@@ -248,9 +297,7 @@ export function Tabs({
           onPress={() => onChange(tab)}
           style={styles.tab}
         >
-          <View
-            style={[styles.tabBacking, value === tab && { backgroundColor: colors.actionWash }]}
-          >
+          <View style={styles.tabBacking}>
             <Icon
               name={
                 tab === 'today'
@@ -293,23 +340,34 @@ export function Notice({
 }) {
   return (
     <View
-      accessibilityLiveRegion="polite"
-      style={[ui.panel, error && { borderLeftColor: colors.error, backgroundColor: '#FFF4EF' }]}
+      accessibilityLiveRegion={error ? 'assertive' : 'polite'}
+      style={[ui.panel, error && { backgroundColor: '#FFF0ED' }]}
     >
       {title && (
         <Text accessibilityRole={error ? 'alert' : 'header'} style={ui.section}>
           {title}
         </Text>
       )}
-      <Text style={[ui.copy, error && { color: colors.error }]}>{children}</Text>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Icon name="info" color={error ? colors.error : '#253D77'} />
+        <Text
+          accessibilityRole={error && !title ? 'alert' : undefined}
+          style={[
+            ui.copy,
+            { color: error ? colors.error : '#253D77', flex: 1, fontSize: 15, lineHeight: 21 },
+          ]}
+        >
+          {children}
+        </Text>
+      </View>
     </View>
   );
 }
 const styles = StyleSheet.create({
   header: {
-    paddingHorizontal: 22,
-    paddingVertical: 10,
-    minHeight: 62,
+    paddingHorizontal: 20,
+    paddingVertical: 6,
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -322,8 +380,14 @@ const styles = StyleSheet.create({
   brandMark: { width: 36, height: 36, flexShrink: 0 },
   brand: { flexShrink: 1, fontSize: 25, fontWeight: '800', letterSpacing: -1.4, color: colors.ink },
   back: { flexShrink: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4 },
-  backText: { flexShrink: 1, fontSize: 15, color: colors.ink },
-  context: { fontSize: 12, color: colors.muted, flexShrink: 1, textAlign: 'right' },
+  backText: { flexShrink: 1, fontSize: 16, fontWeight: '600', color: colors.ink },
+  context: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: colors.ink,
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   account: {
     minHeight: 44,
     minWidth: 44,
@@ -334,12 +398,12 @@ const styles = StyleSheet.create({
     borderRadius: 24,
   },
   footer: { borderTopWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
-  tabs: { flexDirection: 'row', justifyContent: 'space-around', paddingTop: 10, paddingBottom: 8 },
-  tab: { minHeight: 48, flex: 1, minWidth: 0, paddingHorizontal: 2, alignItems: 'center', gap: 6 },
+  tabs: { flexDirection: 'row', justifyContent: 'space-around', paddingTop: 5, paddingBottom: 4 },
+  tab: { minHeight: 52, flex: 1, minWidth: 0, paddingHorizontal: 2, alignItems: 'center', gap: 4 },
   tabText: { fontSize: 12, color: colors.muted, textAlign: 'center', maxWidth: '100%' },
   tabBacking: {
     width: 46,
-    height: 32,
+    height: 26,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',

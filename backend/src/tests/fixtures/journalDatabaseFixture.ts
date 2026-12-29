@@ -319,21 +319,35 @@ export async function verifyJournalDatabase(
             [{ hasWork: true, finished: false }],
           );
         const totals = { ...draft, elapsedSeconds: 3723 };
-        await save({ ...entry.document, run: totals });
+        await save({ ...entry.document, outcome: 'finished', run: totals });
         assert.deepEqual(entry.document.run, totals);
-        const actual = { ...totals, recorded: true };
+        const listItem = async () => (await store.list(f.a)).items.find((j) => j.id === entry.id)!;
+        assert(!Object.hasOwn(await listItem(), 'run'));
+        const actual = source
+          ? { ...totals, recorded: true }
+          : { ...totals, distance: 2, unit: 'mi' as const, recorded: true };
         await save({ ...entry.document, outcome: 'finished', run: actual });
         assert.deepEqual(entry.document.run, actual);
         assert.deepEqual(entry.document.results, results);
+        const badge = { distance: actual.distance, unit: actual.unit };
+        assert.deepEqual((await listItem()).run, badge);
         const app = buildApp(false, { journal: store, verifyAccount: async () => f.a });
         try {
+          const headers = { authorization: 'Bearer synthetic', 'X-FitQuest-Logging': '2' };
+          const url = '/workout-journal';
+          const history = await app.inject({ url, headers: { ...headers, 'X-FitQuest-Run': '1' } });
+          assert.equal(history.statusCode, 200);
+          assert.equal(history.headers['cache-control'], 'no-store');
+          const item = history.json().items.find((j: { id: string }) => j.id === entry.id);
+          assert.deepEqual(item.run, badge);
+          assert(!('document' in item || 'snapshot' in item || 'notes' in item));
+          const legacy = await app.inject({ url, headers });
+          assert.equal(legacy.statusCode, 200);
+          assert(legacy.json().items.every((j: object) => !Object.hasOwn(j, 'run')));
+          assert.deepEqual((await store.list(other.a)).items, []);
           const reply = await app.inject({
             url: '/workout-journal/progress',
-            headers: {
-              authorization: 'Bearer synthetic',
-              'X-FitQuest-Logging': '2',
-              'X-FitQuest-Run': '1',
-            },
+            headers: { ...headers, 'X-FitQuest-Run': '1' },
           });
           assert.equal(reply.statusCode, 200);
           assert.equal(reply.headers['cache-control'], 'no-store');
@@ -354,6 +368,12 @@ export async function verifyJournalDatabase(
           await app.close();
         }
         await assert.rejects(store.read(other.a, entry.id), { code: 'journal_missing' });
+        await save({ ...entry.document, outcome: 'completed' });
+        assert.deepEqual((await listItem()).run, badge);
+        for (const outcome of ['partial', 'skipped'] as const) {
+          await save({ ...entry.document, outcome });
+          assert(!Object.hasOwn(await listItem(), 'run'));
+        }
         const { run: _hidden, ...olderDocument } = entry.document;
         await save({
           ...olderDocument,
@@ -362,6 +382,7 @@ export async function verifyJournalDatabase(
         });
         assert.deepEqual(entry.document.run, actual);
         assert.equal(entry.document.outcome, 'in_progress');
+        assert(!Object.hasOwn(await listItem(), 'run'));
         assert.deepEqual((await store.progress(f.a)).workouts, []);
         await save({ ...entry.document, run: null });
         assert.equal(entry.document.run, null);
@@ -456,7 +477,13 @@ export async function verifyJournalDatabase(
       // Completion reads aren't capped by the paginated history page.
       for (let i = 0; i < 51; i++)
         await store.command(f.a, { ...f.cmd, operationId: randomUUID(), source: null });
-      assert.equal((await store.list(f.a)).items.length, 50);
+      const page = await store.list(f.a);
+      assert.equal(page.items.length, 50);
+      assert.equal(page.nextOffset, 50);
+      const remaining = await store.list(f.a, page.nextOffset);
+      assert.equal(remaining.items.length, 3);
+      assert.equal(remaining.nextOffset, null);
+      assert.equal(new Set([...page.items, ...remaining.items].map((j) => j.id)).size, 53);
       assert.deepEqual(await store.completedSessions(f.a, f.plan.id, 1), done);
       await owner.query('DELETE FROM auth.sessions WHERE id=$1', [f.a.sessionId]);
       await assert.rejects(store.completedSessions(f.a, f.plan.id, 1), { code: 'session_ended' });

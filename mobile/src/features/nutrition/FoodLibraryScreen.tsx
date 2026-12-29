@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
-import { Page, Action, Notice, Tabs, ui, type MainTab } from '../../components/Design';
+import { Pressable, Text, View } from 'react-native';
+import { Page, Action, Notice, Tabs, colors, ui, type MainTab } from '../../components/Design';
+import { Icon } from '../../components/Icon';
 import { FoodField, foodLabels, SecondaryFoodAmounts } from './FoodDisplay';
 import {
   foodToday,
@@ -24,7 +25,7 @@ import {
   type LibraryDocument,
 } from '../../../../backend/src/shared/foodContract';
 import { libraryRequest, foodRequest, FoodError } from './foodApi';
-import { RecipeBuilder, recipeInputs } from './RecipeBuilder';
+import { RecipeBuilder, recipeInputs, recipeEstimateInputs } from './RecipeBuilder';
 import { privateLibraryDrafts } from '../onboarding/onboardingDraftStorage';
 import { emptyLibraryDraft, type LibraryDraft } from './foodLibraryDraft';
 import { operationId } from '../onboarding/onboardingApi';
@@ -60,13 +61,16 @@ function RecipeTotals({ doc }: { doc: LibraryDocument }) {
   return (
     <>
       <Text style={ui.section}>Estimated recipe totals</Text>
+      <Text style={ui.supporting}>
+        {doc.name} · {doc.yield} servings per batch
+      </Text>
       {nutrients.map((n) => {
         const value = total(n);
         const unit = n === 'calories' ? 'kcal' : 'g';
         return (
           <View key={n} style={ui.row}>
-            <Text style={ui.label}>{foodLabels[n]}</Text>
-            <Text style={ui.copy}>
+            <Text style={ui.copy}>{foodLabels[n]}</Text>
+            <Text style={[ui.item, { flexShrink: 1 }]}>
               {value.known ? `≈ ${fmt(value.value)} ${unit}` : 'Unknown'}
               {value.known && value.unknown ? ' · known subtotal' : ''}
               {value.known && doc.yield > 1
@@ -105,8 +109,9 @@ export function LibrarySummary({
         const t = foodTotal([doc], n);
         return (
           <Text key={n} style={ui.copy}>
-            {n}: {fmt(t.value)} {n === 'calories' ? 'kcal' : 'g'}
-            {t.unknown ? ` known subtotal · ${t.unknown} unknown` : ''}
+            {foodLabels[n]}:{' '}
+            {t.known ? fmt(t.value) + (n === 'calories' ? ' kcal' : ' g') : 'Unknown'}
+            {t.known && t.unknown ? ` known subtotal · ${t.unknown} unknown` : ''}
             {t.estimated ? ' · includes estimates' : ''}
           </Text>
         );
@@ -498,22 +503,95 @@ export function FoodLibraryScreen({
         confirmConsumed: true,
       }
     : null;
+  function libraryFooter() {
+    if (view === 'list') return <Tabs nutrition value="nutrition" onChange={onTab} />;
+    if (!ready) return;
+    if (view === 'log' && item)
+      return (
+        <View style={ui.actions}>
+          <Action
+            label="Confirm eaten — add to diary"
+            disabled={
+              disabled || stale || !validLibraryCommand(logCommand) || logDate > foodToday(zone)
+            }
+            onPress={() => void submit(logCommand!)}
+          />
+        </View>
+      );
+    if (view !== 'edit' || !doc) return;
+    if (!draft.recipe)
+      return (
+        <View style={ui.actions}>
+          <Action
+            label={draft.editingId ? 'Save new recipe version' : 'Save recipe'}
+            disabled={disabled || stale || !validLibraryDocument(doc)}
+            onPress={() =>
+              void submit({
+                operationId: operationId(),
+                kind: 'save',
+                libraryId: draft.editingId,
+                expectedRevision: draft.revision,
+                document: doc,
+              })
+            }
+          />
+        </View>
+      );
+    if (!draft.recipe.ingredients.length) return;
+    if (draft.recipe.estimate)
+      return (
+        <View style={ui.actions}>
+          <Action
+            label="Save meal"
+            disabled={disabled || !validLibraryDocument(doc)}
+            onPress={() =>
+              void submit({
+                operationId: operationId(),
+                kind: 'save',
+                libraryId: null,
+                expectedRevision: null,
+                document: doc,
+                estimateOperation: draft.recipe!.estimate!,
+              })
+            }
+          />
+        </View>
+      );
+    const inputs = recipeEstimateInputs(doc, draft.recipe);
+    return (
+      <View style={ui.actions}>
+        <Text style={ui.supporting}>
+          Sends ingredients, brands and amounts to OpenAI in one metered request. Review totals
+          before saving.
+        </Text>
+        <Action
+          label="Estimate nutrition with AI"
+          disabled={disabled || !inputs}
+          onPress={() => {
+            if (inputs) void estimate(inputs);
+          }}
+        />
+      </View>
+    );
+  }
   return (
     <Page
-      onAccount={onAccount}
+      onAccount={view === 'list' ? onAccount : undefined}
       onBack={() => {
         if (view === 'list') onBack();
         else setView('list');
       }}
       backLabel={view === 'list' ? 'Food diary' : 'Library'}
       scrollKey={view}
-      footer={<Tabs nutrition value="nutrition" onChange={onTab} />}
+      footer={libraryFooter()}
     >
       <Text style={ui.title}>
         {view === 'edit'
           ? draft.recipe
             ? 'Create meal.'
-            : 'Edit recipe.'
+            : draft.editingId
+              ? 'Edit recipe.'
+              : 'Create meal.'
           : view === 'log'
             ? 'Log servings.'
             : 'Saved meals & recipes.'}
@@ -594,31 +672,51 @@ export function FoodLibraryScreen({
                   }}
                 />
               )}
-              <Action label="Create meal" disabled={disabled || hasDraft} onPress={createMeal} />
-              <Action
-                label="Enter recipe manually"
-                secondary
-                disabled={disabled || hasDraft}
-                onPress={() => edit()}
-              />
               {items === null ? (
                 <Notice>{busy ? 'Loading your library…' : 'Couldn’t load your library.'}</Notice>
               ) : !items.length ? (
                 <Notice>No saved meals or recipes yet.</Notice>
               ) : (
                 items.map((i) => (
-                  <Action
+                  <Pressable
                     key={i.id}
-                    label={`${i.document.name} · v${i.revision}`}
-                    secondary
+                    accessibilityRole="button"
+                    accessibilityLabel={i.document.name + ' · v' + i.revision}
+                    style={[
+                      ui.row,
+                      {
+                        minHeight: 58,
+                        flexWrap: 'nowrap',
+                        paddingVertical: 10,
+                        borderBottomWidth: 1,
+                        borderColor: colors.line,
+                      },
+                    ]}
                     onPress={() => {
                       setSelected(i.id);
                       setView('detail');
                     }}
-                  />
+                  >
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={ui.item}>{i.document.name}</Text>
+                      <Text style={ui.supporting}>
+                        {i.document.meal} · {i.document.defaultServings}{' '}
+                        {i.document.defaultServings === 1 ? 'serving' : 'servings'} · v{i.revision}
+                      </Text>
+                    </View>
+                    <Icon name="chevron-right" color={colors.action} />
+                  </Pressable>
                 ))
               )}
-              <Action label="Reload library" secondary busy={busy} onPress={() => void load()} />
+              <Text style={ui.section}>Add to your library</Text>
+              <Action label="Create meal" disabled={disabled || hasDraft} onPress={createMeal} />
+              <Action
+                label="Enter recipe manually"
+                link
+                disabled={disabled || hasDraft}
+                onPress={() => edit()}
+              />
+              <Action label="Reload library" link busy={busy} onPress={() => void load()} />
             </>
           )}
           {view === 'detail' && item && (
@@ -691,13 +789,6 @@ export function FoodLibraryScreen({
               {field('Time eaten (HH:MM, optional)', logTime, (v) =>
                 change({ ...draft, fields: { ...draft.fields, time: v } }),
               )}
-              <Action
-                label="Confirm eaten — add to diary"
-                disabled={
-                  disabled || stale || !validLibraryCommand(logCommand) || logDate > foodToday(zone)
-                }
-                onPress={() => void submit(logCommand!)}
-              />
             </>
           )}
           {view === 'edit' && doc && draft.recipe && (
@@ -717,23 +808,8 @@ export function FoodLibraryScreen({
                   document: { ...doc, ingredients: [], assumptions: [] },
                 });
               }}
-              onEstimate={(ingredients) => void estimate(ingredients)}
             >
               {validLibraryDocument(doc) && <RecipeTotals doc={doc} />}
-              <Action
-                label="Save meal"
-                disabled={disabled || !validLibraryDocument(doc)}
-                onPress={() =>
-                  void submit({
-                    operationId: operationId(),
-                    kind: 'save',
-                    libraryId: null,
-                    expectedRevision: null,
-                    document: doc,
-                    estimateOperation: draft.recipe!.estimate!,
-                  })
-                }
-              />
             </RecipeBuilder>
           )}
           {view === 'edit' && doc && !draft.recipe && (
@@ -905,25 +981,12 @@ export function FoodLibraryScreen({
                   ingredients={false}
                 />
               )}
-              <Action
-                label={draft.editingId ? 'Save new recipe version' : 'Save recipe'}
-                disabled={disabled || stale || !validLibraryDocument(doc)}
-                onPress={() =>
-                  void submit({
-                    operationId: operationId(),
-                    kind: 'save',
-                    libraryId: draft.editingId,
-                    expectedRevision: draft.revision,
-                    document: doc,
-                  })
-                }
-              />
             </>
           )}
           {hasDraft && !draft.pending && (
             <Action
               label="Discard library draft"
-              secondary
+              link
               disabled={busy || blocked || !!draft.recipe?.pending}
               onPress={() => {
                 change(emptyLibraryDraft());

@@ -8,7 +8,7 @@ import { AppState, Keyboard, Pressable, Text, View } from 'react-native';
 import { Action, Page, Notice, ui, colors, type MainTab } from '../../components/Design';
 import {
   foodToday,
-  foodTotal,
+  foodWeek,
   nutrients,
   foodNutrients,
   validFoodDocument,
@@ -27,9 +27,9 @@ import {
   FoodField,
   FoodSummary,
   FoodTrends,
-  SecondaryFoodAmounts,
+  DiarySummary,
+  MealRow,
   foodLabels as labels,
-  foodNumber as number,
   foodSource as source,
   foodUnit as unit,
 } from './FoodDisplay';
@@ -94,6 +94,7 @@ function AccountNutritionScreen({
     dateRef = useRef(date),
     zoneRef = useRef(zone),
     diaryScope = useRef({ date, zone }),
+    trendsRef = useRef(false),
     diaryReadAt = useRef(0),
     targetReadAt = useRef(0),
     targetPending = useRef<AbortController | null>(null),
@@ -102,6 +103,7 @@ function AccountNutritionScreen({
     visited = useRef(false);
   dateRef.current = date;
   zoneRef.current = zone;
+  trendsRef.current = view === 'trends';
   function selectDate(d: string) {
     followToday.current = d === foodToday(zoneRef.current);
     dateRef.current = d;
@@ -221,6 +223,7 @@ function AccountNutritionScreen({
   }, [date, zone, ready, reload]);
   useEffect(() => {
     if (ready && ['diary', 'trends'].includes(view)) {
+      if (view === 'trends') setState(null);
       if (pending.current) refreshDue.current = true;
       else void load();
     }
@@ -295,8 +298,17 @@ function AccountNutritionScreen({
   ) {
     const d = dateRef.current,
       z = zoneRef.current;
-    const result = await r<FoodState>(`?date=${d}&timeZone=${encodeURIComponent(z)}`);
-    if (d === dateRef.current && z === zoneRef.current) {
+    const trends = trendsRef.current;
+    const path = '?date=' + d + '&timeZone=' + encodeURIComponent(z);
+    let result;
+    try {
+      result = await r<FoodState>(trends ? path + '&window=rolling' : path);
+    } catch (error) {
+      // Older APIs reject the new query parameter. Fall back to their calendar week.
+      if (!trends || !(error instanceof FoodError) || error.code !== 'invalid_request') throw error;
+      result = await r<FoodState>(path);
+    }
+    if (d === dateRef.current && z === zoneRef.current && trends === trendsRef.current) {
       diaryReadAt.current = Date.now();
       setState(result);
     } else refreshDue.current = true;
@@ -431,7 +443,6 @@ function AccountNutritionScreen({
   const entry = state?.entries.find((e) => e.id === detail && !e.deletedAt);
   const entries = state?.entries.filter((e) => !e.deletedAt && e.document.date === date) ?? [];
   const diaryTotals = entries.map((e) => e.document);
-  const calories = foodTotal(diaryTotals, 'calories');
   const foodDraftPresent =
     !!draft.message || !!draft.document || !!draft.candidate || !!draft.pending;
   function startMeal() {
@@ -517,9 +528,66 @@ function AccountNutritionScreen({
         }}
       />
     );
+  function foodFooter() {
+    if (view === 'diary' || view === 'trends') {
+      return (
+        <>
+          {view === 'diary' && state && ready && !restoreFailed && (
+            <View style={ui.actions}>
+              <Action
+                label="Log a meal"
+                icon="plus"
+                disabled={busy || blocked}
+                onPress={startMeal}
+              />
+            </View>
+          )}
+          <Tabs nutrition value="nutrition" onChange={onTab} />
+        </>
+      );
+    }
+    if (!ready || restoreFailed || !doc || (view !== 'review' && view !== 'manual')) return;
+    const review = view === 'review';
+    const label = review
+      ? draft.candidate && draft.candidate.candidate?.intent !== 'consumed'
+        ? 'I ate this — add to diary'
+        : draft.editingId
+          ? 'Confirm entry correction'
+          : 'Confirm and add to food diary'
+      : draft.editingId
+        ? 'Save entry changes'
+        : 'Add to food diary';
+    return (
+      <View style={ui.actions}>
+        <Action
+          label={label}
+          busy={busy}
+          disabled={
+            blocked ||
+            draftError ||
+            stale ||
+            !validFoodDocument(doc) ||
+            (review &&
+              (!!draft.candidate?.candidate?.question || doc.date > foodToday(doc.timeZone)))
+          }
+          onPress={() =>
+            void submit({
+              operationId: operationId(),
+              kind: 'save',
+              document: doc,
+              entryId: draft.editingId,
+              expectedRevision: draft.editingRevision,
+              candidateOperation: draft.candidate?.id ?? null,
+              confirmConsumed: true,
+            })
+          }
+        />
+      </View>
+    );
+  }
   return (
     <Page
-      onAccount={onAccount}
+      onAccount={view === 'diary' || view === 'trends' ? onAccount : undefined}
       onBack={
         ['compose', 'manual', 'review', 'detail'].includes(view)
           ? () => {
@@ -530,7 +598,7 @@ function AccountNutritionScreen({
       }
       backLabel="Food diary"
       scrollKey={`${view}:${error ? 'error' : 'ready'}`}
-      footer={<Tabs nutrition value="nutrition" onChange={onTab} />}
+      footer={foodFooter()}
     >
       {!ready ? (
         <Text style={ui.copy}>Restoring your food draft…</Text>
@@ -572,13 +640,15 @@ function AccountNutritionScreen({
           )}
           {(view === 'diary' || view === 'trends') && (
             <>
-              <Text style={ui.title}>Nutrition.</Text>
+              <Text accessibilityRole="header" style={ui.title}>
+                Nutrition
+              </Text>
               <View
                 style={{
                   flexDirection: 'row',
                   backgroundColor: colors.canvas,
                   padding: 4,
-                  borderRadius: 8,
+                  borderRadius: 14,
                 }}
               >
                 {(['diary', 'trends'] as const).map((v) => (
@@ -594,11 +664,13 @@ function AccountNutritionScreen({
                       justifyContent: 'center',
                       alignItems: 'center',
                       padding: 8,
-                      borderRadius: 6,
+                      borderRadius: 11,
                       backgroundColor: view === v ? colors.surface : colors.canvas,
                     }}
                   >
-                    <Text style={ui.label}>{v === 'diary' ? 'Food diary' : 'Weekly trends'}</Text>
+                    <Text style={[ui.label, view !== v && { color: colors.muted }]}>
+                      {v === 'diary' ? 'Food diary' : 'Weekly trends'}
+                    </Text>
                   </Pressable>
                 ))}
               </View>
@@ -616,87 +688,18 @@ function AccountNutritionScreen({
                     : 'Couldn’t load this day. Reload to check saved entries.'}
                 </Notice>
               ) : view === 'trends' ? (
-                <FoodTrends state={state} />
+                <>
+                  {state.dates.join() !== foodWeek(date, 'rolling').join() && (
+                    <Text style={ui.supporting}>Showing the calendar week for this date.</Text>
+                  )}
+                  <FoodTrends state={state} />
+                </>
               ) : (
                 <>
-                  <Text style={ui.eyebrow}>Calories Logged</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                    <Text
-                      style={[ui.title, { fontSize: 48, lineHeight: 54, flexShrink: 1 }]}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                    >
-                      {calories.known
-                        ? `${calories.estimated ? '≈ ' : ''}${number(calories.value)}`
-                        : '—'}
-                    </Text>
-                    <Text
-                      style={[ui.copy, { flexShrink: 1 }]}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                    >
-                      {daily ? `/ ${daily.caloriesKcal} kcal` : 'kcal'}
-                    </Text>
-                  </View>
-                  {calories.known > 0 && calories.unknown > 0 && (
-                    <Text style={ui.label}>Known subtotal</Text>
-                  )}
-                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-                    {nutrients.slice(1).map((n) => {
-                      const t = foodTotal(diaryTotals, n);
-                      const goal =
-                        n === 'protein'
-                          ? daily?.proteinGrams
-                          : n === 'carbs'
-                            ? daily?.carbohydrateGrams
-                            : daily?.fatGrams;
-                      return (
-                        <View
-                          key={n}
-                          style={{
-                            gap: 4,
-                            minWidth: 0,
-                            flex: 1,
-                            borderTopWidth: 3,
-                            paddingTop: 10,
-                            borderColor:
-                              n === 'protein'
-                                ? colors.action
-                                : n === 'carbs'
-                                  ? '#A95816'
-                                  : '#7850C4',
-                          }}
-                        >
-                          <Text style={ui.label}>{labels[n]}</Text>
-                          <Text style={ui.section} numberOfLines={1} adjustsFontSizeToFit>
-                            {t.known ? `${t.estimated ? '≈ ' : ''}${number(t.value)} g` : '—'}
-                          </Text>
-                          {goal != null && (
-                            <Text
-                              style={[ui.copy, { fontSize: 14, lineHeight: 20 }]}
-                              numberOfLines={1}
-                              adjustsFontSizeToFit
-                            >
-                              {`/ ${goal} g`}
-                            </Text>
-                          )}
-                          {t.known > 0 && t.unknown > 0 && (
-                            <Text style={ui.label}>Known subtotal</Text>
-                          )}
-                        </View>
-                      );
-                    })}
-                  </View>
-                  <SecondaryFoodAmounts
-                    total={(n) =>
-                      foodTotal(
-                        entries.map((e) => e.document),
-                        n,
-                      )
-                    }
-                  />
+                  <DiarySummary documents={diaryTotals} target={daily} />
                   <Action
                     label="Saved meals & recipes"
+                    icon="book"
                     secondary
                     disabled={busy || blocked}
                     onPress={() => {
@@ -704,39 +707,17 @@ function AccountNutritionScreen({
                       setLibrary(true);
                     }}
                   />
-                  <View style={ui.divider} />
                   <Text style={ui.section}>Your meals</Text>
-                  <Action label="Log a meal" disabled={busy || blocked} onPress={startMeal} />
+                  {!entries.length && <Text style={ui.copy}>No meals logged for this date.</Text>}
                   {entries.map((e) => (
-                    <Pressable
+                    <MealRow
                       key={e.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open ${e.document.name}`}
+                      document={e.document}
                       onPress={() => {
                         setDetail(e.id);
                         setView('detail');
                       }}
-                      style={{
-                        paddingVertical: 18,
-                        borderBottomWidth: 1,
-                        borderColor: colors.line,
-                        gap: 6,
-                      }}
-                    >
-                      <Text style={ui.eyebrow}>
-                        {e.document.meal}
-                        {e.document.time ? ' · ' + e.document.time : ''}
-                      </Text>
-                      <Text style={ui.section}>{e.document.name}</Text>
-                      <Text style={ui.copy}>
-                        {e.document.recipe
-                          ? `${e.document.servings} servings · saved recipe version ${e.document.recipe.revision}`
-                          : e.document.items.map((i) => i.portion).join(' · ')}
-                        {!e.document.recipe && e.document.servings !== 1
-                          ? ` × ${e.document.servings}`
-                          : ''}
-                      </Text>
-                    </Pressable>
+                    />
                   ))}
                   {state.entries
                     .filter(
@@ -766,7 +747,7 @@ function AccountNutritionScreen({
               )}
               <Action
                 label="Reload food diary"
-                secondary
+                link
                 busy={busy}
                 onPress={() => {
                   setTargetRefresh((n) => n + 1);
@@ -781,11 +762,6 @@ function AccountNutritionScreen({
               <Text style={ui.copy}>
                 {foodDraftPresent ? 'Saved food draft' : 'Consumed date'} · {draft.date} ·{' '}
                 {draft.timeZone}
-              </Text>
-              <Text style={ui.copy}>
-                Your message and relevant food conversation are sent to OpenAI. Each send uses the
-                shared AI allowance. Estimates need your review; nothing is logged until you
-                confirm. Manual entry is free of AI calls.
               </Text>
               {draft.candidate?.candidate?.question && (
                 <Notice title="A quick clarification">{draft.candidate.candidate.question}</Notice>
@@ -820,6 +796,11 @@ function AccountNutritionScreen({
                   }
                 />
               </FoodField>
+              <Text style={ui.copy}>
+                Your message and relevant food conversation are sent to OpenAI. Each send uses the
+                shared AI allowance. Estimates need your review; nothing is logged until you
+                confirm. Manual entry is free of AI calls.
+              </Text>
               {doc && (
                 <Action
                   label="Review current candidate"
@@ -830,14 +811,16 @@ function AccountNutritionScreen({
               {!draft.editingId && (
                 <Action
                   label="Add from saved meals & recipes"
-                  secondary
+                  icon="book"
+                  link
                   disabled={busy || blocked || !!draft.pending}
                   onPress={() => setPicking(true)}
                 />
               )}
               <Action
                 label="Enter manually"
-                secondary
+                icon="plus"
+                link
                 disabled={busy || blocked}
                 onPress={() => {
                   change({
@@ -871,43 +854,14 @@ function AccountNutritionScreen({
                     </Notice>
                   )}
                   <Action
-                    label={
-                      draft.candidate && draft.candidate.candidate?.intent !== 'consumed'
-                        ? 'I ate this — add to diary'
-                        : draft.editingId
-                          ? 'Confirm entry correction'
-                          : 'Confirm and add to food diary'
-                    }
-                    busy={busy}
-                    disabled={
-                      blocked ||
-                      draftError ||
-                      stale ||
-                      !!draft.candidate?.candidate?.question ||
-                      !validFoodDocument(doc) ||
-                      doc.date > foodToday(doc.timeZone)
-                    }
-                    onPress={() =>
-                      void submit({
-                        operationId: operationId(),
-                        kind: 'save',
-                        document: doc,
-                        entryId: draft.editingId,
-                        expectedRevision: draft.editingRevision,
-                        candidateOperation: draft.candidate?.id ?? null,
-                        confirmConsumed: true,
-                      })
-                    }
-                  />
-                  <Action
                     label="Edit values manually"
-                    secondary
+                    link
                     disabled={busy || blocked}
                     onPress={() => setView('manual')}
                   />
                   <Action
                     label="Correct or clarify with AI"
-                    secondary
+                    link
                     disabled={busy || blocked}
                     onPress={() => setView('compose')}
                   />
@@ -1016,22 +970,6 @@ function AccountNutritionScreen({
                   />
                 </View>
               ))}
-              <Action
-                label={draft.editingId ? 'Save entry changes' : 'Add to food diary'}
-                busy={busy}
-                disabled={blocked || draftError || stale || !validFoodDocument(doc)}
-                onPress={() =>
-                  void submit({
-                    operationId: operationId(),
-                    kind: 'save',
-                    document: doc,
-                    entryId: draft.editingId,
-                    expectedRevision: draft.editingRevision,
-                    candidateOperation: draft.candidate?.id ?? null,
-                    confirmConsumed: true,
-                  })
-                }
-              />
             </>
           )}
           {view === 'detail' && entry && (
@@ -1040,7 +978,7 @@ function AccountNutritionScreen({
               <FoodSummary document={entry.document} />
               <Action
                 label="Save meal to library"
-                secondary
+                link
                 disabled={busy || blocked || foodDraftPresent}
                 onPress={() => {
                   setLibrarySource(entry);
@@ -1065,7 +1003,7 @@ function AccountNutritionScreen({
               <Action label="Edit entry" disabled={busy || blocked} onPress={() => edit(entry)} />
               <Action
                 label="Delete entry"
-                secondary
+                link
                 disabled={busy || blocked || foodDraftPresent}
                 onPress={() => setDeleteConfirm(true)}
               />
@@ -1074,6 +1012,7 @@ function AccountNutritionScreen({
                   <Notice>Delete this entry from your totals? You can undo for 30 seconds.</Notice>
                   <Action
                     label="Confirm delete entry"
+                    danger
                     disabled={busy || blocked}
                     onPress={() =>
                       void submit({
@@ -1092,7 +1031,7 @@ function AccountNutritionScreen({
           {['compose', 'review', 'manual'].includes(view) && (
             <Action
               label="Discard food draft"
-              secondary
+              link
               disabled={busy || blocked || !!draft.pending}
               onPress={() => {
                 change(freshFoodDraft(date, zone));

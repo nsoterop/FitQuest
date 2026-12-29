@@ -1,7 +1,7 @@
-import { DistanceUnitSetting } from './DistanceUnitPreference';
+import { DistanceUnitSetting, useDistanceUnits } from './DistanceUnitPreference';
 import { WeightUnitSetting, useWeightUnits } from './WeightUnitPreference';
 import { weightNumber, weightLabel } from './weightUnits';
-import { Icon } from '../../components/Icon';
+import { Icon, type IconName } from '../../components/Icon';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Action, Notice, Page, colors, ui } from '../../components/Design';
@@ -30,6 +30,7 @@ export function AccountView({
   onJournal?: () => void;
 }) {
   const { unit } = useWeightUnits();
+  const { unit: distance } = useDistanceUnits();
   const [view, setView] = useState<
       'account' | 'profile' | 'signout' | 'reset' | 'sharing' | 'units' | 'distance'
     >('account'),
@@ -106,27 +107,29 @@ export function AccountView({
     >
       {view === 'account' ? (
         <>
-          <Text style={ui.eyebrow}>YOUR ACCOUNT</Text>
           <Text accessibilityRole="header" style={ui.title}>
             Account.
           </Text>
           <Text style={ui.copy}>{email}</Text>
-          <View style={ui.divider} />
           <>
             {onJournal && (
               <>
-                <AccountLink label="Workout history" onPress={onJournal} />
-                <View style={ui.divider} />
+                <AccountLink label="Workout history" icon="chart-column" onPress={onJournal} />
               </>
             )}
           </>
-          <AccountLink label="Saved profile" onPress={() => setView('profile')} />
-          <View style={ui.divider} />
-          <AccountLink label="Weight units" onPress={() => setView('units')} />
-          <AccountLink label="Distance units" onPress={() => setView('distance')} />
-          <View style={ui.divider} />
-          <AccountLink label="Sharing permission & coaching" onPress={() => setView('sharing')} />
-          <View style={ui.divider} />
+          <AccountLink label="Saved profile" icon="user-round" onPress={() => setView('profile')} />
+          <AccountLink label="Weight units" value={unit} onPress={() => setView('units')} />
+          <AccountLink
+            label="Distance units"
+            value={distance}
+            onPress={() => setView('distance')}
+          />
+          <AccountLink
+            label="Sharing permission & coaching"
+            icon="notes"
+            onPress={() => setView('sharing')}
+          />
           <AccountLink label="Sign out" onPress={() => setView('signout')} />
           <View style={ui.divider} />
           <AccountLink
@@ -160,15 +163,20 @@ export function AccountView({
             accessibilityRole="checkbox"
             accessibilityLabel="I understand this is permanent"
             accessibilityState={{ checked: acknowledged }}
-            style={[ui.button, ui.secondary]}
+            style={[ui.row, ui.choice, acknowledged && ui.selected]}
             onPress={() => setAcknowledged((value) => !value)}
           >
-            <Text style={[ui.buttonText, ui.secondaryText]}>
-              {acknowledged ? '☑' : '☐'} I understand this is permanent
+            <Icon
+              name={acknowledged ? 'square-check' : 'square'}
+              color={acknowledged ? colors.action : colors.muted}
+            />
+            <Text style={[ui.item, { flex: 1 }, acknowledged && ui.secondaryText]}>
+              I understand this is permanent
             </Text>
           </Pressable>
           <Action
             label="Permanently reset my data"
+            danger
             disabled={!acknowledged || checkingReset}
             onPress={onReset}
           />
@@ -188,11 +196,9 @@ export function AccountView({
         </>
       ) : (
         <>
-          <Text style={ui.eyebrow}>YOUR ACCOUNT</Text>
           <Text accessibilityRole="header" style={ui.title}>
             Saved profile.
           </Text>
-          <Text style={ui.copy}>Your saved details.</Text>
           {loading ? (
             <Text style={ui.copy}>Loading your profile…</Text>
           ) : error ? (
@@ -226,15 +232,18 @@ export function AccountView({
               ].map(([label, value]) => (
                 <View
                   key={label}
-                  style={{
-                    gap: 5,
-                    paddingVertical: 12,
-                    borderBottomWidth: 1,
-                    borderColor: '#DCDFE4',
-                  }}
+                  style={[
+                    ui.row,
+                    {
+                      minHeight: 52,
+                      paddingVertical: 10,
+                      borderBottomWidth: 1,
+                      borderColor: colors.line,
+                    },
+                  ]}
                 >
-                  <Text style={ui.eyebrow}>{label}</Text>
-                  <Text style={ui.copy}>{value}</Text>
+                  <Text style={ui.copy}>{label}</Text>
+                  <Text style={[ui.item, { flexShrink: 1 }]}>{value}</Text>
                 </View>
               ))}
               <Action label="Edit profile" onPress={() => setEditing(true)} />
@@ -248,15 +257,49 @@ export function AccountView({
   );
 }
 
-function AccountLink({ label, onPress }: { label: string; onPress: () => void }) {
+function AccountLink({
+  label,
+  onPress,
+  icon,
+  value,
+}: {
+  label: string;
+  onPress: () => void;
+  icon?: IconName;
+  value?: string;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={[ui.row, { minHeight: 56, paddingVertical: 12 }]}
+      style={[
+        ui.row,
+        {
+          minHeight: 56,
+          paddingVertical: 8,
+          flexWrap: 'nowrap',
+          borderBottomWidth: 1,
+          borderColor: colors.line,
+        },
+      ]}
     >
-      <Text style={[ui.copy, { flexShrink: 1 }]}>{label}</Text>
+      {icon && (
+        <View
+          style={{
+            width: 38,
+            height: 38,
+            borderRadius: 12,
+            backgroundColor: colors.actionWash,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Icon name={icon} color={colors.action} />
+        </View>
+      )}
+      <Text style={[ui.item, { flex: 1 }]}>{label}</Text>
+      {!!value && <Text style={ui.supporting}>{value}</Text>}
       <Icon name="chevron-right" color={colors.action} />
     </Pressable>
   );

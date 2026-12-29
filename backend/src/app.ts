@@ -138,10 +138,12 @@ export function buildApp(
       return JSON.stringify({ code: 'journal_client_update_required' });
     }
     if (hideRun && value?.document) delete value.document.run;
-    if (hidePerformedAt) {
-      if (value?.document) delete value.document.performedAt;
-      if (Array.isArray(value?.items)) for (const item of value.items) delete item.performedAt;
-    }
+    if (hidePerformedAt && value?.document) delete value.document.performedAt;
+    if (Array.isArray(value?.items))
+      for (const item of value.items) {
+        if (hideRun) delete item.run;
+        if (hidePerformedAt) delete item.performedAt;
+      }
     return JSON.stringify(hideTargets ? legacyLoggingPayload(value, legacyLogging) : value);
   });
 
@@ -836,7 +838,7 @@ export function buildApp(
     if (!options.food) throw new OnboardingError(503, 'unavailable');
     return options.food;
   };
-  app.get<{ Querystring: { date: string; timeZone: string } }>(
+  app.get<{ Querystring: { date: string; timeZone: string; window?: 'rolling' } }>(
     '/food',
     {
       ...privateRoute,
@@ -848,12 +850,18 @@ export function buildApp(
           properties: {
             date: { type: 'string', maxLength: 10 },
             timeZone: { type: 'string', maxLength: 80 },
+            window: { type: 'string', const: 'rolling' },
           },
         },
       },
     },
     async (request) =>
-      food().read(accounts.get(request)!, request.query.date, request.query.timeZone),
+      food().read(
+        accounts.get(request)!,
+        request.query.date,
+        request.query.timeZone,
+        request.query.window,
+      ),
   );
   app.get<{ Params: { id: string } }>(
     '/food/operations/:id',

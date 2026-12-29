@@ -1,7 +1,7 @@
 import { Icon } from '../../components/Icon';
 import { useRef, useState } from 'react';
-import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Sheet } from '../../components/Sheet';
 import { Action, colors, ui } from '../../components/Design';
 import { birthdayAge } from '../../../../backend/src/shared/profileBirthday.ts';
 
@@ -54,6 +54,7 @@ export function BirthdayPicker({
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
+  const trigger = useRef<View>(null);
   const [draft, setDraft] = useState<CalendarDate | null>(null);
   const [today, setToday] = useState(() => new Date());
   function change(part: 'year' | 'month' | 'day', value: number) {
@@ -68,9 +69,10 @@ export function BirthdayPicker({
   const recorded = birthdayAge(value) !== null;
   return (
     <View style={{ gap: 8 }}>
-      <Text style={ui.section}>Birthday</Text>
+      <Text style={ui.label}>Birthday</Text>
       <Pressable
         accessibilityRole="button"
+        ref={trigger}
         accessibilityLabel="Choose birthday"
         accessibilityValue={{ text: recorded ? display(value) : 'Not selected' }}
         accessibilityState={{ disabled, expanded: draft !== null }}
@@ -83,65 +85,65 @@ export function BirthdayPicker({
         }}
         style={[ui.input, ui.row, { flexWrap: 'nowrap' }, disabled && ui.disabled]}
       >
-        <Text style={[ui.copy, { flexShrink: 1 }]}>
+        <Text style={[ui.copy, { flexShrink: 1, color: recorded ? colors.ink : colors.muted }]}>
           {recorded ? display(value) : 'Choose birthday'}
         </Text>
         <Icon name="chevron-down" />
       </Pressable>
       {draft && (
-        <Modal transparent animationType="fade" onRequestClose={() => setDraft(null)}>
-          <SafeAreaView style={styles.backdrop}>
-            <View accessibilityViewIsModal style={styles.dialog}>
-              <Text accessibilityRole="header" style={ui.section}>
-                Choose birthday
-              </Text>
-              <Text accessibilityLiveRegion="polite" style={ui.copy}>
-                {display(encoded(draft))}
-              </Text>
-              <View style={styles.columns}>
-                <DateColumn
-                  label="Month"
-                  value={draft.month}
-                  options={validMonths(draft.year, today)}
-                  text={(month) => months[month - 1]}
-                  onChange={(month) => change('month', month)}
-                  wide
-                />
-                <DateColumn
-                  label="Day"
-                  value={draft.day}
-                  options={validDays(draft.year, draft.month, today)}
-                  text={String}
-                  onChange={(day) => change('day', day)}
-                />
-                <DateColumn
-                  label="Year"
-                  value={draft.year}
-                  options={Array.from(
-                    { length: 132 },
-                    (_, index) => today.getUTCFullYear() - index,
-                  ).filter(
-                    (year) =>
-                      birthdayAge(`${year}-01-01`, today) !== null ||
-                      birthdayAge(`${year}-12-31`, today) !== null,
-                  )}
-                  text={String}
-                  onChange={(year) => change('year', year)}
-                />
-              </View>
-              <View style={ui.row}>
-                <Action label="Cancel" secondary onPress={() => setDraft(null)} />
-                <Action
-                  label="Done"
-                  onPress={() => {
-                    onChange(encoded(draft));
-                    setDraft(null);
-                  }}
-                />
-              </View>
+        <Sheet
+          title="Choose birthday"
+          visible
+          onClose={() => setDraft(null)}
+          trigger={trigger}
+          footer={
+            <View style={ui.row}>
+              <Action label="Cancel" secondary onPress={() => setDraft(null)} />
+              <Action
+                label="Done"
+                onPress={() => {
+                  onChange(encoded(draft));
+                  setDraft(null);
+                }}
+              />
             </View>
-          </SafeAreaView>
-        </Modal>
+          }
+        >
+          <Text accessibilityLiveRegion="polite" style={ui.copy}>
+            {display(encoded(draft))}
+          </Text>
+          <View style={styles.columns}>
+            <DateColumn
+              label="Month"
+              value={draft.month}
+              options={validMonths(draft.year, today)}
+              text={(month) => months[month - 1]}
+              onChange={(month) => change('month', month)}
+              wide
+            />
+            <DateColumn
+              label="Day"
+              value={draft.day}
+              options={validDays(draft.year, draft.month, today)}
+              text={String}
+              onChange={(day) => change('day', day)}
+            />
+            <DateColumn
+              label="Year"
+              value={draft.year}
+              options={Array.from(
+                { length: 132 },
+                (_, index) => today.getUTCFullYear() - index,
+              ).filter(
+                (year) =>
+                  birthdayAge(`${year}-01-01`, today) !== null ||
+                  birthdayAge(`${year}-12-31`, today) !== null,
+              )}
+              text={String}
+              onChange={(year) => change('year', year)}
+            />
+          </View>
+        </Sheet>
       )}
     </View>
   );
@@ -195,19 +197,9 @@ function DateColumn({
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'center', padding: 16, backgroundColor: '#00000066' },
-  dialog: {
-    width: '100%',
-    maxWidth: 520,
-    alignSelf: 'center',
-    padding: 16,
-    borderRadius: 16,
-    backgroundColor: colors.surface,
-    gap: 16,
-  },
   columns: { flexDirection: 'row', gap: 8 },
-  list: { height: 220, backgroundColor: colors.canvas, borderRadius: 8 },
+  list: { height: 220, backgroundColor: colors.canvas, borderRadius: 12 },
   option: { minHeight: 52, paddingHorizontal: 8, paddingVertical: 12, justifyContent: 'center' },
-  selected: { backgroundColor: colors.actionWash, borderRadius: 8 },
+  selected: { backgroundColor: colors.actionWash, borderRadius: 12 },
   selectedText: { color: colors.action, fontWeight: '700' },
 });

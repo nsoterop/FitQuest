@@ -1,5 +1,5 @@
 import { Icon } from '../../components/Icon';
-import { Page, ui } from '../../components/Design';
+import { Page, ui, colors } from '../../components/Design';
 import { FixedIntakeForm } from './FixedIntakeForm';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -548,6 +548,7 @@ function AccountOnboardingScreen({
               </View>
               {turn.reply && (
                 <View
+                  style={styles.reply}
                   ref={turn.id === latest?.id ? question : undefined}
                   collapsable={false}
                   onLayout={turn.id === latest?.id ? answerLayout : undefined}
@@ -638,14 +639,21 @@ function AccountOnboardingScreen({
 const styles = StyleSheet.create({
   section: { flexGrow: 1, gap: 16 },
   title: ui.title,
-  copy: { fontSize: 16, lineHeight: 25, color: '#191B20' },
-  notice: { fontSize: 15, lineHeight: 23, color: '#626670' },
+  copy: ui.copy,
+  notice: ui.supporting,
   turn: { gap: 14 },
+  reply: {
+    backgroundColor: colors.canvas,
+    padding: 14,
+    borderRadius: 17,
+    borderBottomLeftRadius: 4,
+  },
   answer: {
     alignSelf: 'flex-end',
     maxWidth: '92%',
-    backgroundColor: '#F2F3F5',
-    borderRadius: 14,
+    backgroundColor: colors.actionWash,
+    borderRadius: 17,
+    borderBottomRightRadius: 4,
     padding: 12,
   },
   composerGroup: { gap: 10 },
@@ -655,7 +663,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     maxHeight: 180,
     borderWidth: 1,
-    borderColor: '#9399A4',
+    borderColor: '#8793A8',
     borderRadius: 12,
     padding: 12,
     color: '#191B20',
@@ -665,20 +673,20 @@ const styles = StyleSheet.create({
   button: {
     minHeight: 44,
     borderRadius: 12,
-    backgroundColor: '#244DE5',
+    backgroundColor: colors.action,
     paddingHorizontal: 16,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
+  buttonText: ui.buttonText,
   secondary: { backgroundColor: 'transparent', alignSelf: 'flex-start' },
-  secondaryText: { color: '#244DE5', fontSize: 16 },
+  secondaryText: ui.link,
   optionsRow: { alignItems: 'flex-end' },
   optionsButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   menu: {
     borderWidth: 1,
-    borderColor: '#DCDFE4',
+    borderColor: colors.line,
     borderRadius: 12,
     padding: 12,
     gap: 8,

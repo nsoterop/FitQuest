@@ -140,7 +140,8 @@ function AccountPlanningSettings({
       {state?.coaching && (
         <Action
           label="Open coaching conversation"
-          secondary
+          link
+          icon="notes"
           disabled={busy || blocked}
           onPress={() => setChat(true)}
         />

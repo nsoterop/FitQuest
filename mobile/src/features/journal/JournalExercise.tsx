@@ -36,6 +36,31 @@ export function JournalExercise({
   const canAdd = r.groups.length < 24 || r.groups.some((g) => g.removed && g.sets === 1);
   const weightHeading = journalWeightHeading(hint);
   const [notesOpen, setNotesOpen] = useState(!!r.notes);
+  const unresolvedRange =
+    !disabled &&
+    showRecommendations &&
+    r.mode !== 'completion' &&
+    active.some(
+      (g) =>
+        g.sets === 1 &&
+        (r.mode === 'weighted_reps' ? (['weight', 'reps'] as const) : (['reps'] as const)).some(
+          (f) => {
+            const raw =
+              fields[r.id + ':' + g.id + ':' + f] ?? (g[f] === null ? suggestion(hint, g, f) : '');
+            return /[–-]/.test(raw);
+          },
+        ),
+    );
+  const addNotes = (
+    <Action
+      label="Add notes"
+      accessibilityLabel={`Add notes for ${r.name}`}
+      link
+      icon="notes"
+      disabled={disabled}
+      onPress={() => setNotesOpen(true)}
+    />
+  );
   return (
     <>
       {r.mode === 'completion' && !showCompletion ? (
@@ -62,14 +87,15 @@ export function JournalExercise({
       ) : (
         <>
           <SetTable width={tableWidth}>
-            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', paddingBottom: 4 }}>
-              <Text style={[ui.label, { width: 36 }]}>Set</Text>
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', paddingBottom: 2 }}>
+              <Text style={[ui.supporting, { width: 26, textAlign: 'center' }]}>Set</Text>
               {r.mode === 'weighted_reps' && (
-                <Text style={[ui.label, { flex: 1 }]}>
+                <Text style={[ui.supporting, { flex: 1.3, fontWeight: '600' }]}>
                   {weightHeading} ({weightLabel(unit)})
                 </Text>
               )}
-              <Text style={[ui.label, { flex: 1 }]}>Reps</Text>
+              <Text style={[ui.supporting, { flex: 1, fontWeight: '600' }]}>Reps</Text>
+              {!disabled && <View style={{ width: 44 }} />}
             </View>
             {active.map((g, index) => {
               const i = r.groups.findIndex((x) => x.id === g.id);
@@ -99,8 +125,8 @@ export function JournalExercise({
                   </View>
                 );
               return (
-                <View key={g.id} style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-                  <Text style={[ui.copy, { width: 36 }]}>{index + 1}</Text>
+                <View key={g.id} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                  <Text style={[ui.copy, { width: 26, textAlign: 'center' }]}>{index + 1}</Text>
                   {(r.mode === 'weighted_reps'
                     ? (['weight', 'reps'] as const)
                     : (['reps'] as const)
@@ -112,7 +138,7 @@ export function JournalExercise({
                     const entry =
                       f === 'weight' ? weightEntry(raw, g.unit, unit) : { value: raw, unit };
                     return (
-                      <View key={f} style={{ flex: 1 }}>
+                      <View key={f} style={{ flex: f === 'weight' ? 1.3 : 1 }}>
                         <JournalField
                           label={`${r.name} · set ${i + 1} · ${f === 'weight' ? `${weightHeading} (${entry.unit})` : 'Reps'}`}
                           hideLabel
@@ -135,29 +161,44 @@ export function JournalExercise({
                       </View>
                     );
                   })}
+                  {!disabled && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        g === active.filter((row) => row.sets === 1).at(-1)
+                          ? 'Subtract set for ' + r.name
+                          : 'Remove ' + r.name + ' set ' + (i + 1)
+                      }
+                      onPress={() =>
+                        onChange((row) => (row.groups.find((x) => x.id === g.id)!.removed = true))
+                      }
+                      style={{
+                        minWidth: 44,
+                        minHeight: 44,
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Icon name="minus" color={colors.muted} />
+                    </Pressable>
+                  )}
                 </View>
               );
             })}
           </SetTable>
+          {unresolvedRange && (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={ui.error}>
+              Enter one number for each range or clear the field to skip it.
+            </Text>
+          )}
           {!disabled && (
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                alignSelf: 'flex-start',
-                borderWidth: 1,
-                borderColor: '#B6C4F5',
-                borderRadius: 10,
-                backgroundColor: colors.actionWash,
-                overflow: 'hidden',
-              }}
-            >
-              <Text style={[ui.label, { paddingHorizontal: 14 }]}>Sets · {active.length}</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Add set for ${r.name}`}
-                accessibilityState={{ disabled: disabled || !canAdd }}
-                disabled={disabled || !canAdd}
+            <View style={[ui.row, { justifyContent: 'flex-start', columnGap: 22, rowGap: 0 }]}>
+              <Action
+                label="Add set"
+                icon="plus"
+                link
+                disabled={!canAdd}
+                accessibilityLabel={'Add set for ' + r.name}
                 onPress={() =>
                   onChange((row) => {
                     const removed = row.groups.find((g) => g.removed && g.sets === 1);
@@ -165,41 +206,8 @@ export function JournalExercise({
                     else row.groups.push(emptySet(operationId, unit));
                   })
                 }
-                style={({ pressed }) => ({
-                  minWidth: 48,
-                  minHeight: 48,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  borderLeftWidth: 1,
-                  borderColor: '#B6C4F5',
-                  opacity: disabled || !canAdd || pressed ? 0.45 : 1,
-                })}
-              >
-                <Text style={{ fontSize: 24, color: colors.action }}>+</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Subtract set for ${r.name}`}
-                accessibilityState={{ disabled: disabled || !active.some((g) => g.sets === 1) }}
-                disabled={disabled || !active.some((g) => g.sets === 1)}
-                onPress={() =>
-                  onChange((row) => {
-                    const last = [...row.groups].reverse().find((g) => !g.removed && g.sets === 1);
-                    if (last) last.removed = true;
-                  })
-                }
-                style={({ pressed }) => ({
-                  minWidth: 48,
-                  minHeight: 48,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  borderLeftWidth: 1,
-                  borderColor: '#B6C4F5',
-                  opacity: disabled || !active.some((g) => g.sets === 1) || pressed ? 0.45 : 1,
-                })}
-              >
-                <Text style={{ fontSize: 24, color: colors.action }}>−</Text>
-              </Pressable>
+              />
+              {!notesOpen && !r.notes && addNotes}
             </View>
           )}
         </>
@@ -219,21 +227,14 @@ export function JournalExercise({
           onChange={(notes) => onChange((row) => (row.notes = notes))}
         />
       ) : (
-        <Action
-          label="Add notes"
-          accessibilityLabel={`Add notes for ${r.name}`}
-          compact
-          secondary
-          disabled={disabled}
-          onPress={() => setNotesOpen(true)}
-        />
+        r.mode === 'completion' && addNotes
       )}
     </>
   );
 }
 
 function SetTable({ width, children }: { width?: number; children: ReactNode }) {
-  const table = <View style={{ gap: 8, ...(width ? { minWidth: width } : null) }}>{children}</View>;
+  const table = <View style={{ gap: 6, ...(width ? { minWidth: width } : null) }}>{children}</View>;
   return width ? (
     <ScrollView horizontal keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
       {table}

@@ -151,7 +151,24 @@ export function SavedMealPicker({
   }
   const locked = busy || !!pending;
   return (
-    <Page onBack={onBack} backLabel="Back to meal">
+    <Page
+      onBack={onBack}
+      backLabel="Back to meal"
+      footer={
+        items?.length ? (
+          <View style={ui.actions}>
+            <Action
+              label={
+                missing ? 'Retry adding meals' : pending ? 'Check saved meals' : 'Add to diary'
+              }
+              busy={busy}
+              disabled={!pending && !valid}
+              onPress={() => void confirm()}
+            />
+          </View>
+        ) : undefined
+      }
+    >
       <Text style={ui.title}>Saved meals & recipes.</Text>
       {!!error && <Notice error>{error}</Notice>}
       {pending && !missing && (
@@ -175,9 +192,7 @@ export function SavedMealPicker({
               <View
                 key={id}
                 style={{
-                  borderBottomWidth: 1,
-                  borderColor: colors.line,
-                  paddingBottom: 12,
+                  paddingBottom: 2,
                   gap: 8,
                 }}
               >
@@ -194,9 +209,11 @@ export function SavedMealPicker({
                       return next;
                     })
                   }
-                  style={[ui.row, { minHeight: 48, flexWrap: 'nowrap' }]}
+                  style={[ui.row, ui.choice, checked && ui.selected, { flexWrap: 'nowrap' }]}
                 >
-                  <Text style={[ui.section, { flex: 1 }]}>{document.name}</Text>
+                  <Text style={[ui.item, { flex: 1 }, checked && ui.secondaryText]}>
+                    {document.name}
+                  </Text>
                   <View
                     style={{
                       width: 24,
@@ -235,12 +252,6 @@ export function SavedMealPicker({
               </View>
             );
           })}
-          <Action
-            label={missing ? 'Retry adding meals' : pending ? 'Check saved meals' : 'Add to diary'}
-            busy={busy}
-            disabled={!pending && !valid}
-            onPress={() => void confirm()}
-          />
         </>
       )}
     </Page>

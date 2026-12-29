@@ -272,22 +272,24 @@ function WeightAccount({ userId, accessToken, onSessionEnded, initialList, onLoa
             : 'Loading weight…'}
       </Text>
       {list.items.length > 1 && (
-        <Trend
-          points={list.items
-            .slice(0, 6)
-            .reverse()
-            .flatMap((e) =>
-              e.measurement
-                ? [
-                    {
-                      date: e.measurement.date,
-                      value: convertWeight(e.measurement.value, e.measurement.unit, unit),
-                      detail: description(e, unit),
-                    },
-                  ]
-                : [],
-            )}
-        />
+        <View style={[ui.panel, { alignItems: 'flex-start' }]}>
+          <Trend
+            points={list.items
+              .slice(0, 6)
+              .reverse()
+              .flatMap((e) =>
+                e.measurement
+                  ? [
+                      {
+                        date: e.measurement.date,
+                        value: convertWeight(e.measurement.value, e.measurement.unit, unit),
+                        detail: description(e, unit),
+                      },
+                    ]
+                  : [],
+              )}
+          />
+        </View>
       )}
       {!!error && <Notice error>{error}</Notice>}
       {!!notice && (
@@ -373,6 +375,7 @@ function WeightAccount({ userId, accessToken, onSessionEnded, initialList, onLoa
               </Notice>
               <Action
                 label="Confirm delete weight"
+                danger
                 disabled={busy}
                 onPress={() =>
                   void submit({
@@ -414,7 +417,7 @@ function WeightAccount({ userId, accessToken, onSessionEnded, initialList, onLoa
         <>
           {list.items.map((e) => (
             <View key={e.id} style={{ gap: 5 }}>
-              <Text style={ui.copy}>{description(e, unit)}</Text>
+              <Text style={ui.supporting}>{description(e, unit)}</Text>
               <Action
                 label={`Edit weight ${e.measurement!.date} · ${weightNumber(e.measurement!.value, e.measurement!.unit, unit)} ${unit}`}
                 secondary

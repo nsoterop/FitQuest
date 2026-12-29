@@ -1,12 +1,13 @@
-import { useState } from 'react';
-import { Text, View } from 'react-native';
-import { Action, ui } from '../../components/Design';
+import { useState, useRef } from 'react';
+import { Keyboard, Text, View, Pressable, useWindowDimensions } from 'react-native';
+import { Icon } from '../../components/Icon';
+import { Sheet } from '../../components/Sheet';
+import { Action, colors, ui } from '../../components/Design';
 import {
   amount,
   recipeUnits,
   validRecipeIngredients,
   type LibraryDocument,
-  type RecipeIngredient,
 } from '../../../../backend/src/shared/foodContract';
 import { FoodField } from './FoodDisplay';
 import type { RecipeDraft } from './foodLibraryDraft';
@@ -22,6 +23,12 @@ export function recipeInputs(recipe: RecipeDraft) {
   return validRecipeIngredients(inputs) ? inputs : null;
 }
 
+export function recipeEstimateInputs(doc: LibraryDocument, recipe: RecipeDraft) {
+  if (!doc.name.trim() || doc.name.length > 160 || !meals.includes(doc.meal) || !amount(doc.yield))
+    return null;
+  return recipeInputs(recipe);
+}
+
 export function RecipeBuilder({
   doc,
   recipe,
@@ -29,7 +36,6 @@ export function RecipeBuilder({
   yieldText,
   onChange,
   onIngredients,
-  onEstimate,
   children,
 }: {
   doc: LibraryDocument;
@@ -38,17 +44,15 @@ export function RecipeBuilder({
   yieldText: string;
   onChange: (doc: LibraryDocument, yieldText: string) => void;
   onIngredients: (ingredients: RecipeDraft['ingredients']) => void;
-  onEstimate: (ingredients: RecipeIngredient[]) => void;
   children: React.ReactNode;
 }) {
   const [choosing, setChoosing] = useState<number | null>(null);
-  const inputs = recipeInputs(recipe);
-  const canEstimate =
-    !!inputs &&
-    !!doc.name.trim() &&
-    doc.name.length <= 160 &&
-    meals.includes(doc.meal) &&
-    amount(doc.yield);
+  const unitTrigger = useRef<View>(null);
+  const units = useRef(new Map<number, View>());
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width >= 375 && fontScale <= 1.1;
+  const stack = width < 350 || fontScale > 1.2;
+  const canEstimate = recipeEstimateInputs(doc, recipe) !== null;
   function changeIngredient(index: number, patch: Partial<RecipeDraft['ingredients'][number]>) {
     onIngredients(
       recipe.ingredients.map((ingredient, i) =>
@@ -65,29 +69,55 @@ export function RecipeBuilder({
         onChange={(name) => onChange({ ...doc, name: name.slice(0, 160) }, yieldText)}
       />
       <Text style={ui.label}>Meal type</Text>
-      <View style={{ ...ui.row, justifyContent: 'flex-start', gap: 8 }}>
+      <View
+        style={{
+          ...ui.row,
+          justifyContent: 'flex-start',
+          gap: 6,
+          flexWrap: compact ? 'nowrap' : 'wrap',
+        }}
+      >
         {meals.map((meal) => (
-          <Action
+          <Pressable
             key={meal}
-            label={meal}
-            compact
-            selected={doc.meal === meal}
-            secondary={doc.meal !== meal}
+            accessibilityRole="button"
+            accessibilityLabel={meal}
+            accessibilityState={{ selected: doc.meal === meal, disabled }}
             disabled={disabled}
             onPress={() => onChange({ ...doc, meal }, yieldText)}
-          />
+            style={[
+              ui.button,
+              {
+                minHeight: 44,
+                minWidth: compact ? 0 : '46%',
+                paddingHorizontal: 4,
+                flex: 1,
+                borderRadius: 12,
+              },
+              doc.meal !== meal && ui.secondary,
+              disabled && ui.disabled,
+            ]}
+          >
+            <Text
+              style={[
+                ui.label,
+                { color: doc.meal === meal ? colors.surface : colors.ink, textAlign: 'center' },
+              ]}
+            >
+              {meal}
+            </Text>
+          </Pressable>
         ))}
       </View>
       {recipe.ingredients.map((ingredient, index) => (
         <View
           key={index}
-          style={{ gap: 12, paddingTop: 14, borderTopWidth: 1, borderColor: '#DCDFE4' }}
+          style={{ gap: 10, paddingTop: 10, borderTopWidth: 1, borderColor: colors.line }}
         >
           <View style={ui.row}>
-            <Text style={ui.section}>Ingredient {index + 1}</Text>
+            <Text style={ui.item}>Ingredient {index + 1}</Text>
             <Action
-              compact
-              secondary
+              link
               disabled={disabled}
               label="Remove"
               accessibilityLabel={`Remove ingredient ${index + 1}`}
@@ -111,7 +141,7 @@ export function RecipeBuilder({
             disabled={disabled}
             onChange={(brand) => changeIngredient(index, { brand: brand.slice(0, 60) })}
           />
-          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10 }}>
+          <View style={{ flexDirection: stack ? 'column' : 'row', alignItems: 'stretch', gap: 10 }}>
             <View style={{ flex: 1 }}>
               <FoodField
                 label="Serving size"
@@ -124,37 +154,60 @@ export function RecipeBuilder({
                 }
               />
             </View>
-            <Action
-              secondary
-              disabled={disabled}
-              label={ingredient.unit}
-              accessibilityLabel={`Unit ${index + 1}: ${ingredient.unit}`}
-              onPress={() => setChoosing(choosing === index ? null : index)}
-            />
+            <View style={{ flex: 1, gap: 6 }}>
+              <Text style={ui.label}>Unit</Text>
+              <Pressable
+                ref={(node) => {
+                  if (node) units.current.set(index, node);
+                  else units.current.delete(index);
+                }}
+                accessibilityRole="button"
+                disabled={disabled}
+                accessibilityState={{ expanded: choosing === index, disabled }}
+                accessibilityLabel={'Unit ' + (index + 1) + ': ' + ingredient.unit}
+                style={[ui.input, ui.row]}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  unitTrigger.current = units.current.get(index) ?? null;
+                  setChoosing(index);
+                }}
+              >
+                <Text style={ui.item}>{ingredient.unit}</Text>
+                <Icon name="chevron-down" color={colors.ink} />
+              </Pressable>
+            </View>
           </View>
           {choosing === index && (
-            <View style={{ ...ui.row, justifyContent: 'flex-start', gap: 8 }}>
-              {recipeUnits.map((unit) => (
-                <Action
-                  key={unit}
-                  compact
-                  label={unit}
-                  selected={unit === ingredient.unit}
-                  secondary={unit !== ingredient.unit}
-                  disabled={disabled}
-                  onPress={() => {
-                    setChoosing(null);
-                    changeIngredient(index, { unit });
-                  }}
-                />
-              ))}
-            </View>
+            <Sheet
+              title="Serving size"
+              visible
+              onClose={() => setChoosing(null)}
+              trigger={unitTrigger}
+            >
+              <View style={{ ...ui.row, justifyContent: 'flex-start', gap: 8 }}>
+                {recipeUnits.map((unit) => (
+                  <Action
+                    key={unit}
+                    compact
+                    label={unit}
+                    selected={unit === ingredient.unit}
+                    secondary={unit !== ingredient.unit}
+                    disabled={disabled}
+                    onPress={() => {
+                      setChoosing(null);
+                      changeIngredient(index, { unit });
+                    }}
+                  />
+                ))}
+              </View>
+            </Sheet>
           )}
         </View>
       ))}
       <Action
         label="Add ingredient"
-        secondary
+        link
+        icon="plus"
         disabled={disabled || recipe.ingredients.length >= 12}
         onPress={() => {
           setChoosing(null);
@@ -175,23 +228,7 @@ export function RecipeBuilder({
               Enter a name, meal type and positive serving sizes for all ingredients.
             </Text>
           )}
-          {recipe.estimate ? (
-            children
-          ) : (
-            <>
-              <Text style={ui.copy}>
-                Estimate sends the ingredients, brands and amounts to OpenAI in one metered request.
-                Review the totals before saving.
-              </Text>
-              <Action
-                label="Estimate nutrition with AI"
-                disabled={disabled || !canEstimate}
-                onPress={() => {
-                  if (inputs) onEstimate(inputs);
-                }}
-              />
-            </>
-          )}
+          {recipe.estimate && children}
         </>
       )}
     </>

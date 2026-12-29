@@ -1,4 +1,13 @@
 import { Image } from 'react-native';
+import arrow from '../../assets/branding/arrow.png';
+import book from '../../assets/branding/book.png';
+import clock from '../../assets/branding/clock.png';
+import close from '../../assets/branding/close.png';
+import info from '../../assets/branding/info.png';
+import minus from '../../assets/branding/minus.png';
+import notes from '../../assets/branding/notes.png';
+import plus from '../../assets/branding/plus.png';
+import tick from '../../assets/branding/tick.png';
 import icon0_20 from '../../assets/icons/sun-20.png';
 import icon0_24 from '../../assets/icons/sun-24.png';
 import icon1_20 from '../../assets/icons/calendar-days-20.png';
@@ -24,6 +33,15 @@ import icon10_24 from '../../assets/icons/square-24.png';
 import icon11_20 from '../../assets/icons/square-check-20.png';
 import icon11_24 from '../../assets/icons/square-check-24.png';
 const assets = {
+  arrow: { 20: arrow, 24: arrow },
+  book: { 20: book, 24: book },
+  clock: { 20: clock, 24: clock },
+  close: { 20: close, 24: close },
+  info: { 20: info, 24: info },
+  minus: { 20: minus, 24: minus },
+  notes: { 20: notes, 24: notes },
+  plus: { 20: plus, 24: plus },
+  tick: { 20: tick, 24: tick },
   sun: { 20: icon0_20, 24: icon0_24 },
   'calendar-days': { 20: icon1_20, 24: icon1_24 },
   utensils: { 20: icon2_20, 24: icon2_24 },

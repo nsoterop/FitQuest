@@ -23,7 +23,6 @@ const titles = [
   'Your schedule.',
   'Your limitations.',
 ];
-const categories = ['GOALS', 'CURRENT ACTIVITY', 'EQUIPMENT', 'PREFERENCES', 'LIMITATIONS'];
 export function FixedIntakeForm(p: FixedIntakeFormProps) {
   const composer = useRef<View>(null),
     question = useRef<View>(null),
@@ -49,13 +48,13 @@ export function FixedIntakeForm(p: FixedIntakeFormProps) {
             key={i}
             style={{ gap: 6, paddingVertical: 10, borderBottomWidth: 1, borderColor: colors.line }}
           >
-            <Text style={ui.eyebrow}>{categories[i]}</Text>
+            <Text style={ui.item}>{titles[i]}</Text>
             <Text style={ui.copy}>{answer}</Text>
             <Action
               label={`Edit answer ${i + 1}`}
               onPress={() => p.onEdit(i)}
               disabled={p.disabled}
-              secondary
+              link
             />
           </View>
         ),
@@ -63,10 +62,7 @@ export function FixedIntakeForm(p: FixedIntakeFormProps) {
     </View>
   );
   return (
-    <View style={{ flexGrow: 1, gap: 20 }}>
-      <Text style={ui.eyebrow}>
-        {index < 5 ? `QUESTION ${index + 1} OF 5 · ${categories[index]}` : 'READY WHEN YOU ARE'}
-      </Text>
+    <View style={{ flexGrow: 1, gap: 14 }}>
       <View
         accessibilityLabel={`${Math.min(index + 1, 5)} of 5 questions`}
         style={{ flexDirection: 'row', gap: 6 }}
@@ -76,7 +72,8 @@ export function FixedIntakeForm(p: FixedIntakeFormProps) {
             key={i}
             style={{
               flex: 1,
-              height: 3,
+              height: 5,
+              borderRadius: 3,
               backgroundColor: i <= index ? colors.action : colors.line,
             }}
           />
@@ -108,12 +105,8 @@ export function FixedIntakeForm(p: FixedIntakeFormProps) {
           <View ref={question} collapsable={false}>
             <Text style={[ui.section, { lineHeight: 30 }]}>{p.questions[index]}</Text>
           </View>
-          <View
-            ref={composer}
-            collapsable={false}
-            onLayout={() => reveal()}
-            style={{ marginTop: 'auto', paddingTop: 16, gap: 10 }}
-          >
+          <View ref={composer} collapsable={false} onLayout={() => reveal()} style={{ gap: 8 }}>
+            <Text style={ui.label}>Your answer</Text>
             <TextInput
               accessibilityLabel={`Answer ${index + 1}`}
               placeholder="Tell me in your own words…"

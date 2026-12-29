@@ -115,6 +115,85 @@ async function mountJournal(j, extra = {}) {
   return screen;
 }
 
+test('reviewing collapsed exercises reveals sets without writing and requires an explicit finish', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  const server = journalServer(j);
+  const screen = await mountJournal(j, { initialExercise: 1 });
+  t.after(() => act(() => screen.unmount()));
+  assert.equal(input(screen, 'Dumbbell squat sets').props.accessibilityState.expanded, false);
+  assert.equal(input(screen, 'Push-up · set 1 · Reps').props.value, '6');
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Finish session' }).length, 0);
+  await weightPress(screen, 'Review all sets');
+  assert.equal(server.commands.length, 0);
+  assert.equal(input(screen, 'Dumbbell squat · set 1 · Weight (lb)').props.value, '40');
+  await weightPress(screen, 'Finish session');
+  assert.equal(server.current.document.outcome, 'finished');
+  assert.equal(server.current.document.results[0].groups[0].weight, 40);
+  assert.equal(server.current.document.results[1].groups[0].reps, 6);
+});
+
+test('the performed-date calendar preserves the original instant until a date is chosen', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  j.document.performedAt = '2026-10-04T12:00:00.000Z';
+  const server = journalServer(j);
+  const screen = await mountJournal(j);
+  t.after(() => act(() => screen.unmount()));
+  await weightPress(screen, 'Choose performed date');
+  assert.equal(input(screen, 'Next month').props.disabled, true);
+  await weightPress(screen, 'Close');
+  assert.equal(server.commands.length, 0);
+  assert.equal(input(screen, 'Performed date (YYYY-MM-DD)').props.value, '2026-10-04');
+  await weightPress(screen, 'Choose performed date');
+  await weightPress(screen, '2026-10-03');
+  assert.equal(input(screen, 'Performed date (YYYY-MM-DD)').props.value, '2026-10-03');
+  await weightPress(screen, 'Finish session');
+  assert.equal(server.current.document.performedAt, null);
+  assert.equal(server.current.document.performedDate, '2026-10-03');
+});
+
+test('history shows optional recorded distance from the list without fetching individual logs', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { JournalHistory } = await import('../src/features/journal/JournalScreen.tsx');
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push(new URL(url).pathname);
+    assert.equal(options.headers['X-FitQuest-Run'], '1');
+    return {
+      status: 200,
+      json: async () => ({
+        items: [
+          {
+            id: randomUUID(),
+            title: 'Run',
+            outcome: 'finished',
+            performedDate: foodDay,
+            run: { unit: 'mi', distance: 2 },
+          },
+          { id: randomUUID(), title: 'Legacy run', outcome: 'completed', performedDate: foodDay },
+        ],
+        nextOffset: null,
+      }),
+    };
+  };
+  let screen;
+  await act(async () => {
+    screen = TestRenderer.create(
+      React.createElement(JournalHistory, {
+        userId: 'alice',
+        accessToken: async () => 'synthetic',
+        onBack() {},
+      }),
+    );
+    await flush();
+  });
+  t.after(() => act(() => screen.unmount()));
+  assert.deepEqual(calls, ['/workout-journal']);
+  assert.equal(renderedTrainingText(screen).match(/2 mi/g)?.length, 1);
+  assert.match(renderedTrainingText(screen), /Legacy run/);
+});
+
 test('swaps keep planned details in info and never seed the replacement with prescribed values', async (t) => {
   globalThis.__fitquestSecure.clear();
   const j = journalFixture();
@@ -297,7 +376,7 @@ test('run-only journal uses Account distance units, keeps the date and stored ru
   const date = input(screen, 'Performed date (YYYY-MM-DD)');
   assert.equal(date.props.value, '2026-10-05');
   assert.equal(input(screen, 'Run distance in kilometers').props.value, '3.219');
-  assert.match(renderedTrainingText(screen), /Average pace 6:13 \/km/);
+  assert.match(renderedTrainingText(screen), /Average pace\s+6:13 \/km/);
   assert.match(renderedTrainingText(screen), /Easy run\nⓘ\nTarget · 3\.219 km\nPerformed date/);
   assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Completed Easy run' }).length, 0);
   assert.doesNotMatch(
@@ -734,6 +813,24 @@ test('explicit adjacent supersets each share a card in workout and journal while
     assert.match(cardText(cards[1]), /Superset B.*B1 · Cable row.*B2 · Cable curl/);
     assert.match(renderedTrainingText(screen), /C1. Step-up/);
   }
+  const open = [];
+  await act(async () => {
+    workout.update(
+      React.createElement(WorkoutContent, {
+        session: {
+          exercises: rows.map(({ name, prescription, mode }) => ({
+            exercise: name,
+            prescription,
+            loggingMode: mode,
+          })),
+        },
+        onExercise: (index) => open.push(index),
+      }),
+    );
+  });
+  assert.equal(workout.root.findAllByProps({ testID: 'Superset card' }).length, 2);
+  press(workout, 'Open B2 · Cable curl in workout log');
+  assert.deepEqual(open, [3]);
   const [card] = journal.root.findAllByProps({ testID: 'Superset card' });
   assert.ok(input({ root: card }, `${names[0]} · set 3 · Reps`));
   assert.ok(input({ root: card }, `${names[1]} · set 2 · Weight (lb)`));
@@ -970,6 +1067,7 @@ test('Finish retains recommended ranges until specific values or deliberate blan
   });
   assert.equal(server.current.document.outcome, 'in_progress');
   assert.match(text(screen), /Finish pending/);
+  assert.match(text(screen), /Enter one number for each range or clear the field to skip it/);
   await journalEdit(screen, 'Dumbbell squat · set 1 · Reps', '9');
   await journalEdit(screen, 'Dumbbell squat · set 2 · Reps', '');
   await act(async () => {
@@ -1816,6 +1914,7 @@ test('Romanian deadlift fallback shows 3 × 6–8 and seeds three editable rows 
     screen = await mountJournal(j);
   t.after(async () => act(async () => screen.unmount()));
   assert.match(renderedTrainingText(screen), /3 × 6–8/);
+  assert.match(renderedTrainingText(screen), /Enter one number for each range or clear the field/);
   for (let n = 1; n <= 3; n++) {
     assert.equal(input(screen, `Barbell Romanian deadlift · set ${n} · Reps`).props.value, '6–8');
     assert.equal(

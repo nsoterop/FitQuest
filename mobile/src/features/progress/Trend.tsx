@@ -1,4 +1,4 @@
-import { Text, View } from 'react-native';
+import { Text, View, useWindowDimensions } from 'react-native';
 import { colors, ui } from '../../components/Design';
 import { dateLabel } from '../training/DocumentTrainingView';
 import type { Point } from './progressTracks';
@@ -7,17 +7,21 @@ export function Trend({
   points,
   large = false,
   bars = false,
+  highlightDate,
 }: {
   points: Point[];
   large?: boolean;
   bars?: boolean;
+  highlightDate?: string;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const showDates = width >= 365 && fontScale <= 1.15;
   const recent = points.slice(-6);
   const values = recent.flatMap((p) => (p.value === null ? [] : [p.value]));
   if (!values.length || (!bars && values.length < 2)) return null;
   const min = bars ? 0 : Math.min(...values);
   const range = Math.max(...values) - min;
-  const height = large ? 74 : 30;
+  const height = large ? 55 : 30;
   if (!bars) {
     const y = (v: number) =>
       range ? 3 + ((Math.max(...values) - v) / range) * (height - 6) : height / 2;
@@ -85,9 +89,9 @@ export function Trend({
                 width: '100%',
                 borderRadius: 4,
                 backgroundColor: large
-                  ? i === recent.length - 1
+                  ? p.date === highlightDate
                     ? colors.highlight
-                    : '#626A78'
+                    : '#75849E'
                   : colors.action,
                 height:
                   p.value === null || p.value === 0
@@ -99,8 +103,8 @@ export function Trend({
               }}
             />
           </View>
-          {large && (
-            <Text style={{ fontSize: 11, color: '#D2D5DB' }}>
+          {large && showDates && (
+            <Text style={{ fontSize: 12, color: '#D7DFED', textAlign: 'center' }}>
               {dateLabel(p.date).split(', ').at(-1)}
             </Text>
           )}
@@ -113,11 +117,23 @@ export function Trend({
 export function ProgressHistory({ points }: { points: Point[] }) {
   return (
     <View style={{ gap: 10, paddingBottom: 14 }}>
+      <Text style={ui.label}>Logged history</Text>
       {points
         .slice(-6)
         .reverse()
         .map((p, i) => (
-          <View key={i} style={[ui.row, { alignItems: 'flex-start' }]}>
+          <View
+            key={i}
+            style={[
+              ui.row,
+              {
+                alignItems: 'flex-start',
+                paddingVertical: 8,
+                borderBottomWidth: 1,
+                borderColor: colors.line,
+              },
+            ]}
+          >
             <Text style={ui.label}>{dateLabel(p.date)}</Text>
             <Text style={[ui.copy, { flexShrink: 1, textAlign: 'right' }]}>{p.detail}</Text>
           </View>

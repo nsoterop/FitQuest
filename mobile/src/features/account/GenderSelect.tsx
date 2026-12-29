@@ -1,7 +1,8 @@
 import { Icon } from '../../components/Icon';
-import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
-import { ui } from '../../components/Design';
+import { useRef, useState } from 'react';
+import { Keyboard, Pressable, Text, View } from 'react-native';
+import { Sheet } from '../../components/Sheet';
+import { colors, ui } from '../../components/Design';
 import { profileGenders } from '../../../../backend/src/shared/profileBirthday.ts';
 
 export function GenderSelect({
@@ -14,26 +15,30 @@ export function GenderSelect({
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<View>(null);
   const selected = profileGenders.some((option) => option === value);
   return (
     <View style={{ gap: 8 }}>
-      <Text style={ui.section}>Gender</Text>
+      <Text style={ui.label}>Gender</Text>
       <Pressable
+        ref={trigger}
         accessibilityRole="button"
         accessibilityLabel="Select gender"
         accessibilityState={{ expanded: open, disabled }}
         disabled={disabled}
-        onPress={() => setOpen(!open)}
-        style={[
-          ui.row,
-          { minHeight: 48, padding: 12, borderWidth: 1, borderColor: '#9399A4', borderRadius: 7 },
-        ]}
+        onPress={() => {
+          Keyboard.dismiss();
+          setOpen(true);
+        }}
+        style={[ui.input, ui.row, { flexWrap: 'nowrap' }]}
       >
-        <Text style={[ui.copy, { flexShrink: 1 }]}>{selected ? value : 'Select gender'}</Text>
+        <Text style={[ui.copy, { flexShrink: 1, color: selected ? colors.ink : colors.muted }]}>
+          {selected ? value : 'Select gender'}
+        </Text>
         <Icon name="chevron-down" />
       </Pressable>
-      {open &&
-        profileGenders.map((option) => (
+      <Sheet title="Gender" visible={open} onClose={() => setOpen(false)} trigger={trigger}>
+        {profileGenders.map((option) => (
           <Pressable
             key={option}
             accessibilityRole="radio"
@@ -44,11 +49,13 @@ export function GenderSelect({
               onChange(option);
               setOpen(false);
             }}
-            style={{ minHeight: 48, padding: 12 }}
+            style={[ui.row, ui.choice, value === option && ui.selected]}
           >
-            <Text style={ui.copy}>{option}</Text>
+            <Text style={ui.item}>{option}</Text>
+            {value === option && <Icon name="tick" color={colors.action} />}
           </Pressable>
         ))}
+      </Sheet>
     </View>
   );
 }

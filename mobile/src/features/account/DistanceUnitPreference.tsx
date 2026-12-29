@@ -70,13 +70,13 @@ export function DistanceUnitSetting() {
   const { unit, ready, busy, error, setUnit } = useDistanceUnits();
   return (
     <View style={{ gap: 10 }}>
-      <Text accessibilityRole="header" style={ui.section}>
-        Distance units
+      <Text accessibilityRole="header" style={ui.title}>
+        Distance units.
       </Text>
       <Text style={ui.copy}>
         Used throughout FitQuest on this device. Saved workouts keep their original units.
       </Text>
-      <View style={ui.row}>
+      <View style={{ gap: 8 }}>
         {(['mi', 'km'] as const).map((choice) => (
           <Action
             key={choice}

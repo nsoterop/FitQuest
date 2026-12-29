@@ -1,3 +1,4 @@
+import { ui } from '../../components/Design';
 import { useDistanceUnits } from '../account/DistanceUnitPreference';
 import { distanceTarget } from '../account/distanceUnits';
 import type { RunDistanceUnit } from '../../../../backend/src/shared/journalContract';
@@ -156,7 +157,7 @@ export function CompleteWeekView({ plan }: { plan: TrainingPlan }) {
 const styles = StyleSheet.create({
   group: { gap: 10, paddingVertical: 8 },
   session: { gap: 6, padding: 12, borderRadius: 12, backgroundColor: '#F2F3F5' },
-  title: { fontSize: 16, color: '#191B20', fontWeight: '600' },
-  copy: { fontSize: 16, lineHeight: 23, color: '#626670' },
+  title: ui.item,
+  copy: ui.copy,
   small: { fontSize: 13, lineHeight: 19, color: '#626670' },
 });

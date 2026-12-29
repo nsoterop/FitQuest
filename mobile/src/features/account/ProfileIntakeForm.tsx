@@ -431,8 +431,27 @@ function AccountProfileForm({
     );
 
   return (
-    <Page onAccount={onAccount} onBack={onCancel} backLabel="Cancel profile editing">
-      <Text style={ui.eyebrow}>YOUR STARTING POINT</Text>
+    <Page
+      onAccount={onAccount}
+      onBack={onCancel}
+      backLabel="Cancel profile editing"
+      footer={
+        <View style={ui.actions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Submit profile"
+            accessibilityState={{ disabled: submitting || reading, busy: submitting }}
+            disabled={submitting || reading}
+            onPress={() => void submit()}
+            style={({ pressed }) => [styles.button, (pressed || submitting) && styles.disabled]}
+          >
+            <Text style={styles.buttonText}>
+              {submitting ? 'Submitting…' : editingProfile ? 'Save profile' : 'Submit'}
+            </Text>
+          </Pressable>
+        </View>
+      }
+    >
       <Text accessibilityRole="header" style={ui.title}>
         {editingProfile ? 'Edit your profile.' : 'Start with you.'}
       </Text>
@@ -464,18 +483,6 @@ function AccountProfileForm({
         disabled={submitting}
         onChange={(value) => update('gender', value)}
       />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Submit profile"
-        accessibilityState={{ disabled: submitting || reading, busy: submitting }}
-        disabled={submitting || reading}
-        onPress={() => void submit()}
-        style={({ pressed }) => [styles.button, (pressed || submitting) && styles.disabled]}
-      >
-        <Text style={styles.buttonText}>
-          {submitting ? 'Submitting…' : editingProfile ? 'Save profile' : 'Submit'}
-        </Text>
-      </Pressable>
       {feedback && (
         <Text
           accessibilityLiveRegion="polite"
@@ -493,44 +500,15 @@ function AccountProfileForm({
 }
 
 const styles = StyleSheet.create({
-  welcome: { marginTop: 32, color: '#191B20', fontSize: 32, fontWeight: '600' },
-  notice: { marginTop: 20, color: '#626670', fontSize: 16 },
-  card: {
-    marginTop: 20,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: '#DCDFE4',
-    gap: 14,
-  },
-  title: { color: '#191B20', fontSize: 22, fontWeight: '600' },
-  copy: { color: '#626670', fontSize: 16, lineHeight: 25 },
-  field: { flexGrow: 1, minWidth: 120, gap: 7 },
-  label: { color: '#191B20', fontSize: 16, fontWeight: '600' },
-  input: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderColor: '#9399A4',
-    borderRadius: 7,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    color: '#191B20',
-    fontSize: 16,
-    backgroundColor: '#FFFFFF',
-  },
+  copy: ui.copy,
+  field: { flex: 1, minWidth: 120, gap: 5 },
+  label: ui.label,
+  input: ui.input,
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  hint: { color: '#626670', fontSize: 14, lineHeight: 21 },
-  button: {
-    minHeight: 52,
-    borderRadius: 9,
-    backgroundColor: '#244DE5',
-    padding: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
-  disabled: { opacity: 0.5 },
-  feedback: { color: '#244DE5', fontSize: 16, lineHeight: 24, fontWeight: '600' },
-  error: { color: '#9B302C' },
+  hint: ui.supporting,
+  button: ui.button,
+  buttonText: ui.buttonText,
+  disabled: ui.disabled,
+  feedback: { fontWeight: '600' },
+  error: ui.error,
 });

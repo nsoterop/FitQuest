@@ -27,6 +27,7 @@ import { Action, Page, ui, Tabs, Notice, type MainTab } from '../../components/D
 import {
   DocumentToday,
   DocumentWeek,
+  weekRange,
   DocumentWorkout,
   dateLabel,
   localToday,
@@ -108,6 +109,7 @@ function AccountTrainingScreen({
       index: 0,
     });
   const lastToday = useRef(localToday(initialState?.summary?.timeZone));
+  const [exerciseIndex, setExerciseIndex] = useState<number>();
   const [nutritionOpened, setNutritionOpened] = useState(initialTab === 'nutrition');
   const [progressHistory, setProgressHistory] = useState<WorkoutProgress | null>(null);
   const [progressPreferences, setProgressPreferences] = useState<ProgressPreferences | null>(null);
@@ -285,6 +287,7 @@ function AccountTrainingScreen({
   const openWorkout = (plan: TrainingPlan | undefined, selection: WorkoutSelection) => {
     if (plan?.reviewState === 'accepted') {
       setWorkoutPlan(plan);
+      setExerciseIndex(0);
       setWorkout(selection);
     }
   };
@@ -366,7 +369,7 @@ function AccountTrainingScreen({
         (busy || disabled || (blocked && !secondary)) && { opacity: 0.5 },
       ]}
     >
-      <Text style={secondary ? styles.copy : styles.buttonText}>{label}</Text>
+      <Text style={secondary ? ui.secondaryText : styles.buttonText}>{label}</Text>
     </Pressable>
   );
   function clarification(
@@ -471,14 +474,16 @@ function AccountTrainingScreen({
   };
   const body = (
     <View style={styles.screen}>
-      <Text style={ui.eyebrow}>YOUR TRAINING</Text>
-      <Text accessibilityRole="header" style={ui.title}>
-        {document
-          ? shown?.reviewState === 'accepted'
-            ? 'Your week.'
-            : 'Review your week.'
-          : 'Your training'}
-      </Text>
+      <View style={ui.row}>
+        <Text accessibilityRole="header" style={[ui.title, { flexShrink: 1 }]}>
+          {document
+            ? shown?.reviewState === 'accepted'
+              ? 'Your week.'
+              : 'Review your week.'
+            : 'Your training'}
+        </Text>
+        {calendar && shown && <Text style={ui.supporting}>{weekRange(shown.dates)}</Text>}
+      </View>
       {busy && !calendar && (
         <Text accessibilityLiveRegion="polite" style={styles.copy}>
           Loading or generating…
@@ -537,7 +542,7 @@ function AccountTrainingScreen({
         </>
       )}
       {shown && (
-        <View style={{ gap: 20 }}>
+        <View style={{ gap: 14 }}>
           {calendar && (
             <DocumentWeek
               plan={shown}
@@ -664,6 +669,7 @@ function AccountTrainingScreen({
             (shown.outlineFirst ? overviewReady : weekComplete(shown)) &&
             (shown.weekStart || shown.summaryRevision === state?.summary?.revision) && (
               <View style={styles.day}>
+                <Text style={ui.section}>Plan feedback</Text>
                 <View>
                   <Text
                     accessibilityRole={shown.reviewQuestion ? 'alert' : undefined}
@@ -843,6 +849,7 @@ function AccountTrainingScreen({
   if (journalOpen && workout && workoutPlan)
     return (
       <JournalScreen
+        initialExercise={exerciseIndex}
         userId={userId}
         accessToken={accessToken}
         onSessionEnded={onSessionEnded}
@@ -869,7 +876,7 @@ function AccountTrainingScreen({
         }
       >
         <Page
-          onAccount={onAccount}
+          onAccount={workout ? undefined : onAccount}
           onBack={workout ? () => setWorkout(null) : undefined}
           backLabel={tab === 'week' ? 'Back to week' : 'Back to day'}
           scrollKey={
@@ -878,7 +885,23 @@ function AccountTrainingScreen({
               : `${tab}:${error ? (blocked ? 'blocked' : 'error') : 'ready'}`
           }
           footer={
-            !workout && onboarded ? <Tabs nutrition value={tab} onChange={setTab} /> : undefined
+            workout && workoutPlan?.reviewState === 'accepted' ? (
+              <View style={ui.actions}>
+                <WorkoutJournalAction
+                  userId={userId}
+                  accessToken={accessToken}
+                  source={{
+                    planId: workoutPlan.id,
+                    revision: workoutPlan.planRevision!,
+                    date: workout.date,
+                    sessionIndex: workout.index,
+                  }}
+                  onOpen={() => setJournalOpen('resume')}
+                />
+              </View>
+            ) : onboarded ? (
+              <Tabs nutrition value={tab} onChange={setTab} />
+            ) : undefined
           }
         >
           {!!error && (
@@ -899,28 +922,19 @@ function AccountTrainingScreen({
           )}
           {completion.loading && <Text style={ui.copy}>Checking workout completion…</Text>}
           {completion.error && (
-            <Notice title="Workout completion unavailable">
-              <Text>Could not check saved completion. Your workouts are still available.</Text>
+            <>
+              <Notice title="Workout completion unavailable">
+                Could not check saved completion. Your workouts are still available.
+              </Notice>
               <Action
                 label="Retry workout completion"
                 secondary
                 onPress={() => setCompletionRefresh((n) => n + 1)}
               />
-            </Notice>
+            </>
           )}
           {workout && workoutPlan?.reviewState === 'accepted' ? (
             <>
-              <WorkoutJournalAction
-                userId={userId}
-                accessToken={accessToken}
-                source={{
-                  planId: workoutPlan.id,
-                  revision: workoutPlan.planRevision!,
-                  date: workout.date,
-                  sessionIndex: workout.index,
-                }}
-                onOpen={() => setJournalOpen('resume')}
-              />
               <DocumentWorkout
                 plan={workoutPlan}
                 selection={workout}
@@ -941,6 +955,11 @@ function AccountTrainingScreen({
               plan={accepted}
               completed={completion.completed}
               onOpen={(selection) => openWorkout(accepted, selection)}
+              onExercise={(index) => {
+                openWorkout(accepted, daySelection);
+                setExerciseIndex(index);
+                setJournalOpen('resume');
+              }}
             />
           ) : tab === 'today' ? (
             <>

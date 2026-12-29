@@ -100,6 +100,15 @@ test('food date, captured timezone and calendar validation handles midnight, DST
     '2027-01-02',
     '2027-01-03',
   ]);
+  assert.deepEqual(foodWeek('2024-03-01', 'rolling'), [
+    '2024-02-24',
+    '2024-02-25',
+    '2024-02-26',
+    '2024-02-27',
+    '2024-02-28',
+    '2024-02-29',
+    '2024-03-01',
+  ]);
   for (const change of [
     { date: '2026-02-29' },
     { timeZone: 'invalid' },
@@ -251,10 +260,34 @@ test('food commands reject injected identity, arbitrary writes, missing explicit
   d.items[0]!.nutrients.protein = { value: null, source: 'supplied' };
   assert(!validFoodDocument(d));
 });
+test('diary rejects unsupported, empty and repeated windows before reading entries', async (t) => {
+  const unused = async () => {
+    throw Error('Unexpected food service call');
+  };
+  const app = buildApp(false, {
+    verifyAccount: async () => ({ userId: randomUUID(), sessionId: randomUUID() }),
+    food: { read: unused, readOperation: unused, command: unused },
+  });
+  t.after(() => app.close());
+  const url = '/food?date=2026-10-09&timeZone=UTC&window=';
+  for (const value of ['', 'week', 'ROLLING', 'rolling&window=rolling']) {
+    const r = await app.inject({
+      url: url + value,
+      headers: { authorization: 'Bearer synthetic' },
+    });
+    assert.equal(r.statusCode, 400);
+    assert.equal(r.json().code, 'invalid_request');
+    assert.equal(r.headers['cache-control'], 'no-store');
+  }
+});
 test('food routes authenticate before parsing private payload and never cache or echo it', async () => {
   const app = buildApp();
   try {
-    for (const path of ['/food?date=2026-10-09&timeZone=UTC', '/food/operations/' + randomUUID()]) {
+    for (const path of [
+      '/food?date=2026-10-09&timeZone=UTC',
+      '/food?date=2026-10-09&timeZone=UTC&window=rolling',
+      '/food/operations/' + randomUUID(),
+    ]) {
       const r = await app.inject({ method: 'GET', url: path });
       assert.equal(r.statusCode, 401);
       assert.equal(r.headers['cache-control'], 'no-store');

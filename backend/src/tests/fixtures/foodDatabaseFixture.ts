@@ -9,7 +9,12 @@ import { foodFixture } from './foodFixture.js';
 import { foodStore } from '../../features/nutrition/foodStore.js';
 import { foodService } from '../../features/nutrition/food.js';
 import type { FoodReply } from '../../features/nutrition/foodProvider.js';
-import { foodTotal, foodAverage, type FoodCommand } from '../../shared/foodContract.js';
+import {
+  foodTotal,
+  foodAverage,
+  type FoodCommand,
+  type FoodState,
+} from '../../shared/foodContract.js';
 export async function verifyFoodDatabase(
   t: TestContext,
   owner: Pool,
@@ -94,6 +99,110 @@ export async function verifyFoodDatabase(
       read: () => store.read(a, '2026-10-08', 'America/New_York'),
     };
   }
+  await t.test(
+    'rolling food reads span calendar weeks, including DST, with existing diary semantics',
+    async (t) => {
+      const clock = () => new Date('2026-03-09T04:01:00Z');
+      const f = await fresh(clock);
+      const other = await fresh(clock);
+      const zone = 'America/New_York';
+      const save = (date: string) => {
+        const cmd = f.manual();
+        cmd.document.date = date;
+        cmd.document.items[0]!.nutrients.protein = { value: 8, source: 'user_estimated' };
+        return f.service.command(f.a, cmd, yes);
+      };
+      await save('2026-03-02');
+      await save('2026-03-03');
+      const removed = await save('2026-03-04');
+      await f.service.command(
+        f.a,
+        {
+          operationId: randomUUID(),
+          kind: 'delete',
+          entryId: removed.entryId!,
+          expectedRevision: 1,
+        },
+        yes,
+      );
+      await save('2026-03-09');
+      const app = buildApp(false, {
+        verifyAccount: async (token) => (token === 'other' ? other.a : f.a),
+        food: f.service,
+      });
+      t.after(() => app.close());
+      const headers = { authorization: 'Bearer synthetic', 'X-FitQuest-Food': '1' };
+      const url = '/food?date=2026-03-09&timeZone=America%2FNew_York';
+      const calendar = await app.inject({ url, headers });
+      assert.equal(calendar.statusCode, 200);
+      assert.deepEqual(calendar.json().dates, [
+        '2026-03-09',
+        '2026-03-10',
+        '2026-03-11',
+        '2026-03-12',
+        '2026-03-13',
+        '2026-03-14',
+        '2026-03-15',
+      ]);
+      assert.equal(calendar.json().entries.length, 1);
+      const rolling = await app.inject({ url: url + '&window=rolling', headers });
+      assert.equal(rolling.statusCode, 200);
+      assert.equal(rolling.headers['cache-control'], 'no-store');
+      const state: FoodState = rolling.json();
+      assert.deepEqual(state.dates, [
+        '2026-03-03',
+        '2026-03-04',
+        '2026-03-05',
+        '2026-03-06',
+        '2026-03-07',
+        '2026-03-08',
+        '2026-03-09',
+      ]);
+      assert.equal(state.today, '2026-03-09');
+      assert.deepEqual(
+        state.entries.map((e) => e.document.date),
+        ['2026-03-03', '2026-03-04', '2026-03-09'],
+      );
+      assert.deepEqual(
+        state.days.map((d) => [d.date, d.ended]),
+        [
+          ['2026-03-03', true],
+          ['2026-03-04', true],
+          ['2026-03-09', false],
+        ],
+      );
+      assert(state.entries[1]!.deletedAt && state.entries[1]!.undoUntil);
+      assert.deepEqual(foodAverage(state, 'protein'), { value: 8, days: 1, estimated: true });
+      assert.deepEqual(foodAverage(state, 'carbs'), { value: null, days: 0, estimated: false });
+      const earlier = await f.store.read(f.a, '2026-03-08', zone, 'rolling');
+      assert.equal(earlier.dates[0], '2026-03-02');
+      assert.equal(earlier.dates[6], '2026-03-08');
+      assert.equal(
+        earlier.entries.some((e) => e.document.date === '2026-03-09'),
+        false,
+      );
+      const west = await f.store.read(f.a, '2026-03-09', 'America/Los_Angeles', 'rolling');
+      assert.equal(west.today, '2026-03-08');
+      assert.deepEqual(west.dates, state.dates);
+      const isolated = await app.inject({
+        url: url + '&window=rolling',
+        headers: { authorization: 'Bearer other' },
+      });
+      assert.equal(isolated.statusCode, 200);
+      assert.deepEqual(isolated.json().entries, []);
+      assert.deepEqual(isolated.json().days, []);
+      for (const query of [
+        'date=2026-02-29&timeZone=UTC',
+        'date=2026-03-09&timeZone=invalid',
+        'date=2000-01-06&timeZone=UTC',
+      ]) {
+        const response = await app.inject({ url: '/food?' + query + '&window=rolling', headers });
+        assert.equal(response.statusCode, 400);
+        assert.equal(response.json().code, 'invalid_request');
+      }
+      assert.equal(f.calls(), 0);
+    },
+  );
   await t.test(
     'past-day closure is derived across midnight and timezone changes without rewriting receipts; corrections remain free',
     async () => {

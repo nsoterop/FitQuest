@@ -1,5 +1,8 @@
-import { useRef } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { CalendarSheet } from '../../components/CalendarSheet';
+import { Icon } from '../../components/Icon';
+import { foodDate } from '../../../../backend/src/shared/foodContract';
+import { useRef, useState } from 'react';
+import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { colors, ui } from '../../components/Design';
 import { useConversationScroll } from '../../components/ConversationScrollView';
 export function JournalField({
@@ -15,6 +18,7 @@ export function JournalField({
   selectOnFocus = false,
   maxLength,
   hideLabel = false,
+  inline = false,
 }: {
   label: string;
   visibleLabel?: string;
@@ -28,6 +32,7 @@ export function JournalField({
   selectOnFocus?: boolean;
   maxLength?: number;
   hideLabel?: boolean;
+  inline?: boolean;
 }) {
   const view = useRef<View | null>(null),
     focused = useRef(false),
@@ -40,9 +45,14 @@ export function JournalField({
       onLayout={() => {
         if (focused.current) reveal();
       }}
-      style={{ gap: 5, flexGrow: 1, minWidth: 80 }}
+      style={[
+        { gap: 5, flexGrow: 1, minWidth: hideLabel ? 0 : 80 },
+        inline && { flex: 1, flexDirection: 'row', alignItems: 'center' },
+      ]}
     >
-      {!hideLabel && <Text style={ui.label}>{visibleLabel ?? label}</Text>}
+      {!hideLabel && (
+        <Text style={[ui.label, inline && { flexShrink: 1 }]}>{visibleLabel ?? label}</Text>
+      )}
       <TextInput
         accessibilityLabel={label}
         value={value}
@@ -54,7 +64,30 @@ export function JournalField({
         maxLength={maxLength ?? (multiline ? 4000 : 160)}
         style={[
           ui.input,
-          suggested && { color: colors.action },
+          inline && {
+            flex: 1,
+            minWidth: 120,
+            paddingHorizontal: 6,
+            textAlign: 'center',
+            minHeight: 44,
+            paddingVertical: 7,
+          },
+          hideLabel && {
+            textAlign: 'center',
+            fontSize: 18,
+            fontWeight: '600',
+            minHeight: 44,
+            padding: 6,
+            paddingHorizontal: 4,
+            paddingVertical: 8,
+            borderRadius: 11,
+          },
+          suggested && {
+            color: colors.action,
+            borderStyle: 'dashed',
+            borderColor: '#5576D8',
+            backgroundColor: '#F1F4FF',
+          },
           multiline && { minHeight: 100, maxHeight: 145, textAlignVertical: 'top' },
         ]}
         onFocus={() => {
@@ -68,6 +101,60 @@ export function JournalField({
           if (focused.current) reveal();
         }}
       />
+    </View>
+  );
+}
+
+export function PerformedDate({
+  value,
+  today,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  today: string;
+  disabled: boolean;
+  onChange: (date: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<View>(null);
+  return (
+    <View style={[ui.row, { gap: 6, flexWrap: 'nowrap' }]}>
+      <JournalField
+        label="Performed date (YYYY-MM-DD)"
+        visibleLabel="Performed date"
+        inline
+        value={value}
+        disabled={disabled}
+        onChange={onChange}
+      />
+      {!disabled && (
+        <Pressable
+          ref={trigger}
+          accessibilityRole="button"
+          accessibilityLabel="Choose performed date"
+          accessibilityState={{ expanded: open }}
+          onPress={() => {
+            Keyboard.dismiss();
+            setOpen(true);
+          }}
+          style={{ minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' }}
+        >
+          <Icon name="calendar-days" color={colors.action} />
+        </Pressable>
+      )}
+      {open && (
+        <CalendarSheet
+          date={foodDate(value) && value <= today ? value : today}
+          today={today}
+          trigger={trigger}
+          disabled={disabled}
+          onClose={() => setOpen(false)}
+          onSelect={(date) => {
+            if (date !== value) onChange(date);
+          }}
+        />
+      )}
     </View>
   );
 }

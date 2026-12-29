@@ -113,15 +113,21 @@ async function request(path: string, token: string, signal: AbortSignal, body?: 
 
 const templateStyles = StyleSheet.create({
   card: {
-    borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: 10,
+    overflow: 'hidden',
+    borderRadius: 12,
     backgroundColor: colors.surface,
   },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 8 },
-  day: { flexBasis: '26%', flexShrink: 1 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  day: { width: 42, flexShrink: 1 },
   training: { flex: 1, minWidth: 0 },
   divider: { borderTopWidth: 1, borderTopColor: colors.line },
+  trainingLabel: { fontSize: 15, lineHeight: 19, fontWeight: '600', color: colors.ink },
 });
 
 function needsCoachingSharing(draft: CoachingView | null) {
@@ -149,9 +155,7 @@ function QuestionField({
   };
   return (
     <View ref={field} collapsable={false} onLayout={reveal} style={{ gap: 6 }}>
-      <Text style={ui.copy}>
-        {number}. {question}
-      </Text>
+      <Text style={ui.label}>{question}</Text>
       <TextInput
         accessibilityLabel={`Answer ${number}. ${question}`}
         placeholder="Your answer"
@@ -185,7 +189,7 @@ function CoachingTemplate({
         Weekly template
       </Text>
       <View style={templateStyles.card}>
-        <View style={templateStyles.row}>
+        <View style={[templateStyles.row, { backgroundColor: '#E7ECF7' }]}>
           <Text accessibilityRole="header" style={[ui.label, templateStyles.day]}>
             Day
           </Text>
@@ -202,7 +206,7 @@ function CoachingTemplate({
                   <Text style={[ui.label, templateStyles.day]}>{columns[1]}</Text>
                   <View style={templateStyles.training}>
                     {coachingWorkoutNames(columns[2]!).map((name, i) => (
-                      <Text key={i} style={ui.copy}>
+                      <Text key={i} style={templateStyles.trainingLabel}>
                         {name}
                       </Text>
                     ))}
@@ -216,10 +220,10 @@ function CoachingTemplate({
         })}
       </View>
       <View style={{ gap: 2 }}>
-        <Text accessibilityRole="header" style={ui.label}>
+        <Text accessibilityRole="header" style={ui.item}>
           Why this fits
         </Text>
-        <Text style={ui.copy}>{preview.summary.join(' ')}</Text>
+        <Text style={ui.supporting}>{preview.summary.join(' ')}</Text>
       </View>
     </View>
   );
@@ -607,17 +611,72 @@ export function CoachingScreen(props: Props) {
     callback();
   };
 
+  const optionsButton = ((props.onGuidedSetup && !guidedDraftFound) ||
+    draft?.sharing ||
+    proposal) && (
+    <Action
+      label={optionsOpen ? 'Hide coaching options' : 'Coaching options'}
+      expanded={optionsOpen}
+      link
+      onPress={() => setOptionsOpen(!optionsOpen)}
+    />
+  );
+  const stickyComposer = composer && !needsSharing && ready;
+  function compose(reveal?: (focus?: boolean) => void, blur?: () => void) {
+    return (
+      <View
+        style={
+          !needsSharing && !answering
+            ? { flexDirection: 'row', alignItems: 'flex-end', gap: 8 }
+            : { gap: 8 }
+        }
+      >
+        {!answering && (
+          <TextInput
+            accessibilityLabel="Message to coach"
+            accessibilityHint="Describe what you want to train or refine the proposed plan."
+            style={[
+              ui.input,
+              !needsSharing && { flex: 1 },
+              { minHeight: 50, maxHeight: 112, textAlignVertical: 'top' },
+            ]}
+            onFocus={() => reveal?.(true)}
+            onBlur={blur}
+            onContentSizeChange={() => reveal?.()}
+            multiline
+            maxLength={4000}
+            placeholder={messages.length ? 'Reply…' : 'Message coach…'}
+            value={sending ? '' : local.text}
+            editable={ready && !busy && !pending}
+            onChangeText={(text) =>
+              void persist({ ...localRef.current, text }).catch(() =>
+                setNotice('Could not save this message privately.'),
+              )
+            }
+          />
+        )}
+        <Action
+          compact={!needsSharing && !answering}
+          label={ready && needsSharing ? 'Allow sharing & send' : 'Send'}
+          busy={busy}
+          disabled={!ready || pending || !local.text.trim()}
+          onPress={sendMessage}
+        />
+      </View>
+    );
+  }
   return (
     <Page
       onAccount={props.onAccount ? () => open(props.onAccount!) : undefined}
       onBack={props.onBack ? () => open(props.onBack!) : undefined}
       backLabel={props.backLabel}
+      footer={stickyComposer ? <View style={ui.actions}>{compose()}</View> : undefined}
     >
       <FollowConversation>
         {({ reply, composerAnchor, reveal, blur }) => (
           <>
             <Text accessibilityRole="header" style={ui.title}>
-              Plan with a coach
+              Your coach.
             </Text>
             {sharingStopped && (
               <Text accessibilityLiveRegion="polite" style={ui.copy}>
@@ -665,9 +724,12 @@ export function CoachingScreen(props: Props) {
                   style={{
                     alignSelf: message.role === 'user' ? 'flex-end' : 'flex-start',
                     maxWidth: message.role === 'user' ? '88%' : '100%',
-                    borderRadius: 14,
-                    padding: 12,
-                    gap: 4,
+                    borderRadius: 17,
+                    borderBottomRightRadius: message.role === 'user' ? 4 : 17,
+                    borderBottomLeftRadius: message.role === 'assistant' ? 4 : 17,
+                    paddingHorizontal: 15,
+                    paddingVertical: 12,
+                    gap: 6,
                     backgroundColor: message.role === 'user' ? colors.actionWash : colors.canvas,
                   }}
                 >
@@ -676,7 +738,7 @@ export function CoachingScreen(props: Props) {
                     paragraph(message.content)
                   ) : message.replyKind === 'clarification' && message.questions?.length ? (
                     <View style={{ gap: 8 }}>
-                      <Text accessibilityRole="header" style={ui.label}>
+                      <Text accessibilityRole="header" style={ui.section}>
                         Questions
                       </Text>
                       {message.questions.map((question, i) =>
@@ -747,8 +809,9 @@ export function CoachingScreen(props: Props) {
                 style={{
                   alignSelf: 'flex-end',
                   maxWidth: '88%',
-                  borderRadius: 14,
-                  padding: 12,
+                  borderRadius: 17,
+                  borderBottomRightRadius: 4,
+                  padding: 14,
                   backgroundColor: colors.actionWash,
                 }}
               >
@@ -765,17 +828,7 @@ export function CoachingScreen(props: Props) {
             )}
             {notice || failure ? <Notice error>{notice || failure}</Notice> : null}
             {proposal && draft && !pending && !busy && (canCreate || draft.week) && (
-              <View style={ui.panel}>
-                {availableStart && paragraph(`Week of ${dateLabel(availableStart, true)}`)}
-                {draft.savedPlanId
-                  ? paragraph('Open your saved week. This uses no AI.')
-                  : !draft.sharing
-                    ? paragraph('Your workouts are saved.')
-                    : draft.week
-                      ? paragraph(
-                          'One metered OpenAI request prepares your saved workouts for tracking.',
-                        )
-                      : paragraph('Uses one metered OpenAI request.')}
+              <View style={{ gap: 5 }}>
                 {canCreate && (
                   <Action
                     label={
@@ -790,6 +843,23 @@ export function CoachingScreen(props: Props) {
                     }
                     onPress={usePlan}
                   />
+                )}
+                <View style={ui.row}>
+                  {availableStart && (
+                    <Text style={[ui.item, { flexShrink: 1 }]}>
+                      Week of {dateLabel(availableStart, true).split(', ').at(-1)}
+                    </Text>
+                  )}
+                  {optionsButton}
+                </View>
+                {draft.savedPlanId ? (
+                  paragraph('Open your saved week. This uses no AI.')
+                ) : !draft.sharing ? (
+                  paragraph('Your workouts are saved.')
+                ) : draft.week ? (
+                  paragraph('One metered OpenAI request prepares your saved workouts for tracking.')
+                ) : (
+                  <Text style={ui.supporting}>Uses one metered OpenAI request.</Text>
                 )}
                 {draft.week?.text && !draft.savedPlanId && (
                   <>
@@ -823,14 +893,8 @@ export function CoachingScreen(props: Props) {
                 />
               </>
             )}
-            {((props.onGuidedSetup && !guidedDraftFound) || draft?.sharing || proposal) && (
-              <Action
-                label={optionsOpen ? 'Hide coaching options' : 'Coaching options'}
-                secondary
-                compact
-                onPress={() => setOptionsOpen(!optionsOpen)}
-              />
-            )}
+            {!(proposal && draft && !pending && !busy && (canCreate || draft.week)) &&
+              optionsButton}
             {optionsOpen && (
               <>
                 {draft && proposal && !busy && !pending && (
@@ -927,48 +991,10 @@ export function CoachingScreen(props: Props) {
                 ref={composerAnchor}
                 collapsable={false}
                 onLayout={() => reveal()}
-                style={{ gap: 8 }}
+                style={{ gap: 8, minHeight: 1 }}
               >
                 {ready && needsSharing && paragraph(coachingDisclosure)}
-                <View
-                  style={
-                    !needsSharing && !answering
-                      ? { flexDirection: 'row', alignItems: 'flex-end', gap: 8 }
-                      : { gap: 8 }
-                  }
-                >
-                  {!answering && (
-                    <TextInput
-                      accessibilityLabel="Message to coach"
-                      accessibilityHint="Describe what you want to train or refine the proposed plan."
-                      style={[
-                        ui.input,
-                        !needsSharing && { flex: 1 },
-                        { minHeight: 48, maxHeight: 112, textAlignVertical: 'top' },
-                      ]}
-                      onFocus={() => reveal(true)}
-                      onBlur={blur}
-                      onContentSizeChange={() => reveal()}
-                      multiline
-                      maxLength={4000}
-                      placeholder={messages.length ? 'Reply…' : 'Message coach…'}
-                      value={sending ? '' : local.text}
-                      editable={ready && !busy && !pending}
-                      onChangeText={(text) =>
-                        void persist({ ...localRef.current, text }).catch(() =>
-                          setNotice('Could not save this message privately.'),
-                        )
-                      }
-                    />
-                  )}
-                  <Action
-                    compact
-                    label={ready && needsSharing ? 'Allow sharing & send' : 'Send'}
-                    busy={busy}
-                    disabled={!ready || pending || !local.text.trim()}
-                    onPress={sendMessage}
-                  />
-                </View>
+                {!stickyComposer && compose(reveal, blur)}
               </View>
             )}
           </>

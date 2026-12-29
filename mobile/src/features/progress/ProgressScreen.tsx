@@ -14,7 +14,8 @@ import { useJournalZone } from '../journal/journalDate';
 import { JournalError, journalRequest } from '../journal/journalApi';
 import { bodyKey, progressTracks, weeklyKey, type Track } from './progressTracks';
 import { ProgressHistory, Trend } from './Trend';
-import { dateLabel } from '../training/DocumentTrainingView';
+import { shiftFoodDate } from '../../../../backend/src/shared/foodContract';
+import { dateLabel, weekRange } from '../training/DocumentTrainingView';
 
 type Props = {
   userId: string;
@@ -56,33 +57,58 @@ function readPreferences(raw: string | null): ProgressPreferences {
 function ProgressRow({ track, featured = false }: { track: Track; featured?: boolean }) {
   const [open, setOpen] = useState(false);
   const recent = track.points.at(-1);
-  const detail = track.weekly ? 'This week' : recent ? dateLabel(recent.date) : null;
+  const previous = track.weekly && recent?.value == null ? track.points.at(-2) : undefined;
+  const priorWeek = previous?.value != null ? previous : undefined;
+  const highlight = priorWeek ?? recent;
+  const current =
+    track.weekly && highlight
+      ? (priorWeek ? 'Last week' : 'This week') +
+        ' · ' +
+        weekRange([highlight.date, shiftFoodDate(highlight.date, 6)])
+      : null;
+  const detail = recent ? dateLabel(recent.date).split(', ').at(-1) : null;
   return (
     <View
       style={
         featured
-          ? { backgroundColor: colors.hero, borderRadius: 16, padding: 18 }
+          ? {
+              backgroundColor: colors.hero,
+              borderRadius: 22,
+              paddingVertical: 15,
+              paddingHorizontal: 18,
+            }
           : { borderBottomWidth: 1, borderColor: colors.line }
       }
     >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={track.title}
-        accessibilityValue={{ text: track.latest }}
+        accessibilityValue={{
+          text: priorWeek
+            ? priorWeek.detail + ' · Last week. This week · ' + track.latest
+            : track.latest,
+        }}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
         style={{ gap: 10, paddingVertical: featured ? 0 : 14, minHeight: 66 }}
       >
         <View style={[ui.row, { flexWrap: 'nowrap' }]}>
           <View style={{ gap: 5, flex: 1 }}>
-            <Text style={[ui.section, { fontSize: 17 }, featured && { color: colors.surface }]}>
+            <Text style={[ui.item, { fontSize: 17 }, featured && { color: colors.surface }]}>
               {track.title}
             </Text>
-            <Text style={featured ? [ui.title, { color: colors.surface, fontSize: 30 }] : ui.copy}>
-              {track.latest}
-            </Text>
-            {detail && (
-              <Text style={[ui.label, featured && { color: colors.highlight }]}>{detail}</Text>
+            {featured ? (
+              <>
+                <Text style={[ui.title, { color: colors.surface, fontSize: 30, lineHeight: 34 }]}>
+                  {priorWeek?.detail ?? track.latest}
+                </Text>
+                <Text style={[ui.label, { color: colors.highlight }]}>{current}</Text>
+              </>
+            ) : (
+              <Text style={ui.supporting}>
+                {track.latest}
+                {detail ? ' · ' + detail : ''}
+              </Text>
             )}
           </View>
           {!featured && <Trend points={track.points} />}
@@ -91,7 +117,10 @@ function ProgressRow({ track, featured = false }: { track: Track; featured?: boo
             color={featured ? colors.highlight : colors.action}
           />
         </View>
-        {featured && <Trend points={track.points} bars large />}
+        {featured && <Trend points={track.points} bars large highlightDate={highlight?.date} />}
+        {featured && priorWeek && (
+          <Text style={[ui.supporting, { color: '#D7DFED' }]}>This week · {track.latest}</Text>
+        )}
       </Pressable>
       {open && (
         <View
@@ -281,7 +310,7 @@ function AccountProgress({
                     borderColor: colors.line,
                   }}
                 >
-                  <Text style={ui.section}>{title}</Text>
+                  <Text style={ui.item}>{title}</Text>
                   <View style={ui.row}>
                     <Text style={ui.copy}>
                       {hidden ? 'Hidden' : pin ? 'Pinned' : suggested ? 'Suggested' : 'History'}
@@ -289,8 +318,7 @@ function AccountProgress({
                     <View style={ui.row}>
                       {!hidden && (
                         <Action
-                          compact
-                          secondary
+                          link
                           disabled={saving}
                           label={pin ? 'Unpin' : 'Pin'}
                           accessibilityLabel={`${pin ? 'Unpin' : 'Pin'} ${title}`}
@@ -305,8 +333,7 @@ function AccountProgress({
                         />
                       )}
                       <Action
-                        compact
-                        secondary
+                        link
                         disabled={saving}
                         label={hidden ? 'Show' : 'Hide'}
                         accessibilityLabel={`${hidden ? 'Show' : 'Hide'} ${title}`}
@@ -333,15 +360,26 @@ function AccountProgress({
             <ProgressRow key={t.key} track={t} featured={!!t.weekly} />
           ))}
           {showBody && pinnedBody && body}
-          {!!suggested.length && <Text style={ui.section}>Suggested from your plan</Text>}
+          {!!suggested.length && (
+            <View style={{ gap: 4, marginTop: 6 }}>
+              <Text style={ui.section}>Suggested from your plan</Text>
+              <Text style={ui.supporting}>
+                {suggested.every(
+                  (t) =>
+                    !t.weekly && t.key !== 'long-run' && t.points.at(-1)?.detail !== 'Completed',
+                )
+                  ? 'Latest logged sets'
+                  : 'Logged history'}
+              </Text>
+            </View>
+          )}
           {(more ? suggested : suggested.slice(0, 6)).map((t) => (
             <ProgressRow key={t.key} track={t} />
           ))}
           {(suggested.length > 6 ||
             (!!other.length && (!!suggested.length || !!pinned.length))) && (
             <Action
-              compact
-              secondary
+              link
               label={more ? 'Show fewer activities' : 'See all activities'}
               onPress={() => setMore(!more)}
             />

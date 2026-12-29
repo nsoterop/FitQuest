@@ -32,9 +32,11 @@ export const useConversationScroll = () => useContext(ConversationScrollContext)
 // focus, viewport/target layout changes, or new replies while following the conversation.
 export function ConversationScrollView({
   children,
+  footer,
   contentContainerStyle,
 }: {
   children: ReactNode;
+  footer?: ReactNode;
   contentContainerStyle?: StyleProp<ViewStyle>;
 }) {
   const insets = useSafeAreaInsets();
@@ -140,6 +142,7 @@ export function ConversationScrollView({
             {children}
           </View>
         </ScrollView>
+        {footer}
       </KeyboardAvoidingView>
     </ConversationScrollContext.Provider>
   );

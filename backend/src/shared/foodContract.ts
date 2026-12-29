@@ -163,8 +163,9 @@ export function shiftFoodDate(date: string, delta: number) {
   d.setUTCDate(d.getUTCDate() + delta);
   return d.toISOString().slice(0, 10);
 }
-export function foodWeek(date: string) {
-  const start = shiftFoodDate(date, -((new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7));
+export function foodWeek(date: string, window?: 'rolling') {
+  const daysBack = window === 'rolling' ? 6 : (new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7;
+  const start = shiftFoodDate(date, -daysBack);
   return Array.from({ length: 7 }, (_, i) => shiftFoodDate(start, i));
 }
 const text = (v: unknown, n: number) =>

@@ -2581,6 +2581,76 @@ test('two-stage failures reopen without dispatch and offer only the explicit sta
   }
 });
 
+test('Today opens the selected saved exercise and shows a set total only for complete prescriptions', async (t) => {
+  t.mock.timers.setTime(new Date('2026-10-05T16:00:00Z').getTime());
+  globalThis.__fitquestSecure.clear();
+  const { saved } = await batchDocumentState('accepted');
+  const { journalDocumentFixture } =
+    await import('../../backend/src/tests/fixtures/documentPlanFixture.ts');
+  const { documentOverview } = await import('../../backend/src/shared/documentPlanContract.ts');
+  const plan = saved.plans[0];
+  const doc = journalDocumentFixture(plan.dates);
+  const j = journalFixture();
+  j.snapshot.source = { planId: plan.id, revision: 1, date: plan.dates[0], sessionIndex: 0 };
+  const session = doc.days[0].sessions[0];
+  session.exercises = j.snapshot.exercises.slice(0, 2).map(({ name, prescription, mode }) => ({
+    exercise: name,
+    prescription,
+    loggingMode: mode,
+  }));
+  doc.days[1].sessions[0].exercises = [
+    ...session.exercises,
+    {
+      exercise: 'Easy walk',
+      prescription: '20 min',
+      loggingMode: 'completion',
+    },
+  ];
+  Object.assign(plan, {
+    schemaVersion: 'document-week-v4',
+    documentPlan: doc,
+    documentOverview: documentOverview(doc),
+  });
+  const commands = [];
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method === 'POST') {
+      const command = JSON.parse(options.body);
+      commands.push(command);
+      return {
+        status: 200,
+        json: async () => ({ id: command.operationId, journalId: j.id, revision: 1 }),
+      };
+    }
+    const data =
+      path === '/training'
+        ? saved
+        : path.endsWith('/finished-sessions')
+          ? { planId: plan.id, revision: 1, sessions: [] }
+          : j;
+    return { status: 200, json: async () => structuredClone(data) };
+  };
+  const screen = await mountTraining({ initialTab: 'today' });
+  t.after(() => act(() => screen.unmount()));
+  assert.match(renderedTrainingText(screen), /5 sets/);
+  await act(async () => press(screen, 'Select 2026-10-06'));
+  assert.doesNotMatch(renderedTrainingText(screen), /5 sets/);
+  await act(async () => press(screen, 'Select 2026-10-05'));
+  await act(async () => {
+    press(screen, 'Open Push-up in workout log');
+    await flush();
+    await flush();
+  });
+  assert.deepEqual(
+    commands.map((c) => c.kind),
+    ['begin'],
+  );
+  assert.deepEqual(commands[0].source, j.snapshot.source);
+  assert.equal(input(screen, 'Push-up · set 1 · Reps').props.value, '6');
+  assert.equal(input(screen, 'Dumbbell squat sets').props.accessibilityState.expanded, false);
+  assert.ok(input(screen, 'Review all sets'));
+});
+
 test('document weeks show titles and times before acceptance, reveal safe Markdown only after free acceptance, and protect revisions/reload', async () => {
   const { documentFixture } =
     await import('../../backend/src/tests/fixtures/documentPlanFixture.ts');
@@ -3328,7 +3398,7 @@ test('new exercise rows stay private until acceptance, render exact ordered plai
   await act(async () => screen.unmount());
   screen = await mount();
   await act(async () => press(screen, 'Select 2026-10-06'));
-  await act(async () => press(screen, 'Open session 1: Skill and strength'));
+  await act(async () => press(screen, 'View workout: Skill and strength'));
   assert.match(renderedTrainingText(screen), /Literal <script> row/);
   assert.equal(
     screen.root.findAll(
@@ -3339,7 +3409,11 @@ test('new exercise rows stay private until acceptance, render exact ordered plai
             !(
               typeof n.props.source === 'string' &&
               (n.props.source.startsWith(new URL('../assets/icons/', import.meta.url).href) ||
-                n.props.source === new URL('../assets/branding/mark.png', import.meta.url).href)
+                ['mark', 'plate', 'clock', 'arrow', 'tick', 'info', 'close'].some(
+                  (name) =>
+                    n.props.source ===
+                    new URL('../assets/branding/' + name + '.png', import.meta.url).href,
+                ))
             ))),
     ).length,
     0,
@@ -3680,7 +3754,11 @@ test('current saved plans keep nutrition off Week and show exercise text literal
             !(
               typeof n.props.source === 'string' &&
               (n.props.source.startsWith(new URL('../assets/icons/', import.meta.url).href) ||
-                n.props.source === new URL('../assets/branding/mark.png', import.meta.url).href)
+                ['mark', 'plate', 'clock', 'arrow', 'tick', 'info', 'close'].some(
+                  (name) =>
+                    n.props.source ===
+                    new URL('../assets/branding/' + name + '.png', import.meta.url).href,
+                ))
             ))),
     ).length,
     0,
@@ -3783,6 +3861,8 @@ test('Today and Week show confirmed completion per session and refresh after fin
     await flush();
     await flush();
   });
+  await act(async () => press(screen, 'Review all sets'));
+  assert.equal(writes, 1);
   await act(async () => {
     press(screen, 'Finish session');
     await flush();
@@ -4046,7 +4126,7 @@ test('Week opens directly on dates, Today ends at sessions, and Account manages 
   assert.match(text(screen), /A rest day/);
   assert.doesNotMatch(text(screen), /View saved week|Sunday planning/);
   await act(async () => press(screen, 'Week'));
-  assert.match(renderedTrainingText(screen), /Your week\.\s*Monday, Oct 5/);
+  assert.match(renderedTrainingText(screen), /Your week\.\s*October 5–11\s*Mon\s*Oct 5/);
   assert.doesNotMatch(text(screen), /Open coaching conversation|Sunday planning|Progress captured/);
   await act(async () => press(screen, 'Account'));
   await act(async () => {

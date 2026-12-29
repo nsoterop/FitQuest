@@ -14,6 +14,7 @@ import {
 } from '../../shared/documentPlanContract.js';
 import {
   validJournalCommand,
+  validRunDistance,
   journalHasWork,
   journalToday,
   type Journal,
@@ -166,12 +167,29 @@ export function journalStore(pool: Pool) {
         fail('invalid_request', 400);
       return tx(a, async (c) => {
         const rows = (
-          await c.query(
-            `SELECT id,revision,document->>'title' AS title,document->>'performedDate' AS "performedDate",document->>'performedAt' AS "performedAt",document->>'outcome' AS outcome,updated_at AS "updatedAt" FROM fitquest.workout_journals WHERE user_id=$1 ORDER BY updated_at DESC,id LIMIT 51 OFFSET $2`,
+          await c.query<JournalList['items'][number]>(
+            `SELECT id, revision, document->>'title' AS title,
+                    document->>'performedDate' AS "performedDate",
+                    document->>'performedAt' AS "performedAt",
+                    document->>'outcome' AS outcome, updated_at AS "updatedAt",
+                    CASE WHEN document->>'outcome' IN ('finished', 'completed')
+                          AND document->'run'->'recorded' = 'true'::jsonb
+                         THEN jsonb_build_object('distance', document->'run'->'distance',
+                                                 'unit', document->'run'->'unit')
+                    END AS run
+             FROM fitquest.workout_journals
+             WHERE user_id=$1 ORDER BY updated_at DESC,id LIMIT 51 OFFSET $2`,
             [a.userId, offset],
           )
         ).rows;
-        return { items: rows.slice(0, 50), nextOffset: rows.length > 50 ? offset + 50 : null };
+        const items = rows
+          .slice(0, 50)
+          .map(({ run, ...item }) =>
+            run && validRunDistance(run.distance) && (run.unit === 'mi' || run.unit === 'km')
+              ? { ...item, run }
+              : item,
+          );
+        return { items, nextOffset: rows.length > 50 ? offset + 50 : null };
       });
     },
     read: (a: Account, id: string) => {

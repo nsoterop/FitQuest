@@ -106,7 +106,9 @@ test('saved meal picker adds multiple portions together, preserves the date and 
       await flush();
     });
   const diary = renderedTrainingText(screen);
-  assert.match(diary, /Your meals\s*Log a meal/);
+  assert.match(diary, /Your meals\s*No meals logged for this date\./);
+  assert.match(diary, /Log a meal\s*Today\s*Week\s*Nutrition\s*Progress/);
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Log a meal' }).length, 1);
   assert.doesNotMatch(diary, /Tell AI what I ate|Add manually|Enter manually/);
   await tap('Change diary date');
   await tap('2026-10-03');
@@ -152,6 +154,43 @@ test('saved meal picker adds multiple portions together, preserves the date and 
   assert.ok(input(screen, 'Open Test lunch'));
   assert.ok(input(screen, 'Open Test snack'));
   assert.equal((await privateFoodDrafts.read('alice')).message, 'Unsent description');
+});
+
+test('weekly trends request the seven days ending on the selected date and support older APIs', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const queries = [];
+  let legacy = false;
+  globalThis.fetch = async (url, options) => {
+    const parsed = new URL(url);
+    assert.equal(options.method, 'GET');
+    if (parsed.pathname === '/training/nutrition')
+      return { status: 200, json: async () => ({ target: null }) };
+    const { date, window } = Object.fromEntries(parsed.searchParams);
+    queries.push([date, window]);
+    if (legacy && window) return { status: 400, json: async () => ({ code: 'invalid_request' }) };
+    return { status: 200, json: async () => ({ ...emptyFood(), dates: foodWeek(date, window) }) };
+  };
+  const screen = await mountFood();
+  t.after(() => act(() => screen.unmount()));
+  const tap = async (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  await tap('Change diary date');
+  await tap('2026-10-02');
+  await tap('Weekly trends');
+  assert.deepEqual(queries.at(-1), ['2026-10-02', 'rolling']);
+  assert.match(renderedTrainingText(screen), /2026-09-26 – 2026-10-02/);
+  await tap('Food diary');
+  assert.deepEqual(queries.at(-1), ['2026-10-02', undefined]);
+  legacy = true;
+  await tap('Weekly trends');
+  assert.deepEqual(queries.slice(-2), [
+    ['2026-10-02', 'rolling'],
+    ['2026-10-02', undefined],
+  ]);
+  assert.match(renderedTrainingText(screen), /Showing the calendar week/);
 });
 
 test('nutrition manual entry preserves unknowns, saves once and past-day trends update without completion writes', async (t) => {

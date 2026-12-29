@@ -48,8 +48,8 @@ export function JournalRun({
         disabled={disabled}
         onChange={(raw) => onChange('run:distance', raw, projection.run.unit)}
       />
-      <Text style={ui.label}>Elapsed time</Text>
-      <View style={stacked ? { gap: 8 } : ui.row}>
+      <Text style={ui.section}>Elapsed time</Text>
+      <View style={stacked ? { gap: 8 } : [ui.row, { gap: 8, flexWrap: 'nowrap' }]}>
         {(['hours', 'minutes', 'seconds'] as const).map((part) => (
           <JournalField
             key={part}
@@ -65,7 +65,12 @@ export function JournalRun({
           />
         ))}
       </View>
-      <Text style={ui.label}>Average pace {runPaceLabel(projection.run)}</Text>
+      <View style={ui.panel}>
+        <Text style={ui.supporting}>Average pace</Text>
+        <Text style={[ui.section, ui.secondaryText, { fontSize: 29, lineHeight: 34 }]}>
+          {runPaceLabel(projection.run)}
+        </Text>
+      </View>
       {unfinished && (
         <Text accessibilityLiveRegion="polite" style={ui.error}>
           {invalid.includes('run:distance')
@@ -75,7 +80,7 @@ export function JournalRun({
               : 'Enter distance and elapsed time before finishing, or clear the run.'}
         </Text>
       )}
-      {!disabled && projection.hasInput && <Action label="Clear run" secondary onPress={onClear} />}
+      {!disabled && projection.hasInput && <Action label="Clear run" link onPress={onClear} />}
     </View>
   );
 }

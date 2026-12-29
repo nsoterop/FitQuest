@@ -121,14 +121,14 @@ export function WeightUnitSetting() {
   }, []);
   return (
     <View style={{ gap: 10 }}>
-      <Text accessibilityRole="header" style={ui.section}>
-        Weight units
+      <Text accessibilityRole="header" style={ui.title}>
+        Weight units.
       </Text>
       <Text style={ui.copy}>
         Used throughout FitQuest. Saved to your account and synced when your other devices
         reconnect. Existing records keep their original units.
       </Text>
-      <View style={ui.row}>
+      <View style={{ gap: 8 }}>
         {(['lb', 'kg'] as const).map((u) => (
           <Action
             key={u}

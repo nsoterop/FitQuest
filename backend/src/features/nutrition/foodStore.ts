@@ -186,11 +186,12 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
       );
   }
   return {
-    async read(a: Account, date: string, zone: string): Promise<FoodState> {
+    async read(a: Account, date: string, zone: string, window?: 'rolling'): Promise<FoodState> {
       if (!foodDate(date) || !foodZone(zone)) fail('invalid_request', 400);
+      const dates = foodWeek(date, window);
+      if (window === 'rolling' && !foodDate(dates[0])) fail('invalid_request', 400);
       return tx(a, async (c) => {
         await recover(c, a);
-        const dates = foodWeek(date);
         const entries = (
           await c.query(
             `SELECT id,revision,document,created_at AS "createdAt",updated_at AS "updatedAt",deleted_at AS "deletedAt",undo_until AS "undoUntil" FROM fitquest.food_entries WHERE user_id=$1 AND consumed_date BETWEEN $2 AND $3 AND document IS NOT NULL ORDER BY consumed_date,created_at,id`,

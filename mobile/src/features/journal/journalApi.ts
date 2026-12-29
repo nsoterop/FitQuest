@@ -7,6 +7,7 @@ import {
   validJournal,
   validJournalCompletions,
   validJournalSessionStates,
+  validRunDistance,
   type JournalSessionStates,
   type Journal,
   type JournalCommand,
@@ -97,7 +98,20 @@ export async function journalRequest<
     } else if (path.startsWith('/completed-sessions?') || path.startsWith('/finished-sessions?')) {
       if (!validJournalCompletions(v)) throw Error();
     } else if (path.startsWith('?') || path === '') {
-      if (!Array.isArray(v.items) || v.items.length > 50) throw Error();
+      if (
+        !Array.isArray(v.items) ||
+        v.items.length > 50 ||
+        v.items.some(
+          (item: JournalList['items'][number]) =>
+            !item ||
+            (item.run !== undefined &&
+              (!item.run ||
+                !validRunDistance(item.run.distance) ||
+                !['mi', 'km'].includes(item.run.unit) ||
+                !['finished', 'completed'].includes(item.outcome))),
+        )
+      )
+        throw Error();
     } else if (!validJournal(v)) throw Error();
     return v as T;
   } catch (e) {

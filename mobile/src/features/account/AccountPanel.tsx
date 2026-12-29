@@ -6,7 +6,8 @@ import { AppState, Keyboard, Linking, Pressable, Text, TextInput, View } from 'r
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { ProfileIntakeForm } from './ProfileIntakeForm';
-import { Action, Page, Notice, ui, colors } from '../../components/Design';
+import { Action, Page, Notice, ui } from '../../components/Design';
+import { TrainingHero } from '../../components/TrainingHero';
 import { AccountView } from './AccountView';
 import { privateDrafts } from '../onboarding/onboardingDraftStorage';
 
@@ -398,7 +399,6 @@ export function AccountPanel() {
   if (confirmation)
     return (
       <Page>
-        <Text style={ui.eyebrow}>ONE MORE STEP</Text>
         <Text accessibilityRole="header" style={ui.title}>
           Check your inbox.
         </Text>
@@ -428,8 +428,7 @@ export function AccountPanel() {
       </Page>
     );
   return (
-    <Page context={mode === 'signUp' ? 'Create account' : 'Welcome back'}>
-      <Text style={ui.eyebrow}>TRAINING, BUILT AROUND YOU</Text>
+    <Page>
       <Text accessibilityRole="header" style={ui.title}>
         {mode === 'signUp' ? 'Make room for your goals.' : 'Welcome back.'}
       </Text>
@@ -462,9 +461,9 @@ export function AccountPanel() {
             accessibilityRole="button"
             accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
             onPress={() => setShowPassword(!showPassword)}
-            style={{ minHeight: 44, justifyContent: 'center' }}
+            style={{ minWidth: 44, minHeight: 44, justifyContent: 'center' }}
           >
-            <Text style={{ color: colors.action }}>{showPassword ? 'Hide' : 'Show'}</Text>
+            <Text style={ui.link}>{showPassword ? 'Hide' : 'Show'}</Text>
           </Pressable>
         </View>
         <TextInput
@@ -498,29 +497,15 @@ export function AccountPanel() {
           setPassword('');
           setMessage('');
         }}
-        style={{ minHeight: 44, justifyContent: 'center' }}
+        style={{ minWidth: 44, minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}
       >
-        <Text style={[ui.copy, { color: colors.action, textAlign: 'center' }]}>
+        <Text style={ui.link}>
           {mode === 'signUp'
             ? 'Already have an account? Sign in'
             : 'New to FitQuest? Create an account'}
         </Text>
       </Pressable>
-      <View
-        style={{
-          padding: 22,
-          borderRadius: 13,
-          backgroundColor: colors.hero,
-          gap: 12,
-          marginTop: 12,
-        }}
-      >
-        <Text style={[ui.eyebrow, { color: colors.highlight }]}>YOUR WEEK. YOUR WAY.</Text>
-        <Text style={[ui.section, { color: 'white' }]}>A clear plan. Room for real life.</Text>
-        <Text style={[ui.copy, { color: '#CDD0D7' }]}>
-          Start with your goals. Build a week around the time and equipment you have.
-        </Text>
-      </View>
+      <TrainingHero compact title={'A clear plan.\nRoom for\nreal life.'} />
     </Page>
   );
 }
