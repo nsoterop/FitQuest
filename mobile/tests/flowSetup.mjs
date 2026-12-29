@@ -117,7 +117,18 @@ globalThis.__fitquestTestClient = {
 };
 
 const native = `export const Image='Image', View='View', Text='Text', TextInput='TextInput', Pressable='Pressable', ScrollView='ScrollView', Modal='Modal', KeyboardAvoidingView='KeyboardAvoidingView';
-  export const AccessibilityInfo={setAccessibilityFocus(){}};export const findNodeHandle=()=>null;
+  export const AccessibilityInfo={setAccessibilityFocus(){},async isReduceMotionEnabled(){return false}};export const findNodeHandle=()=>null;
+  export const Easing={in:f=>f,out:f=>f,cubic:x=>x**3,quad:x=>x**2};
+  export const Animated={
+    View:'AnimatedView',
+    Value:class {
+      constructor(value){this.value=value}
+      setValue(value){this.value=value}
+      stopAnimation(){}
+      interpolate({outputRange}){return {value:this,outputRange}}
+    },
+    timing(value,config){return {start(done){value.setValue(config.toValue);done?.({finished:true})}}}
+  };
   export const Platform={OS:'ios'}; export const useWindowDimensions=()=>({width:375,height:812,fontScale:(globalThis.__fitquestFontScale??1)});
   export const StyleSheet={create:x=>x}; export const Keyboard={dismiss(){},addListener(){return {remove(){}}}};
   export const AppState={currentState:'active',addEventListener:(_event,callback)=>{globalThis.__fitquestAppStateListeners.add(callback);return {remove(){globalThis.__fitquestAppStateListeners.delete(callback)}}}};

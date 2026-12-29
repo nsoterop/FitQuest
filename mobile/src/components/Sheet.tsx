@@ -1,6 +1,8 @@
-import { useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   AccessibilityInfo,
+  Animated,
+  Easing,
   findNodeHandle,
   KeyboardAvoidingView,
   Modal,
@@ -9,6 +11,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -42,49 +45,123 @@ export function Sheet({
   children: ReactNode;
 }) {
   const heading = useRef<Text>(null);
+  const slide = animationType === 'slide';
+  const { height: windowHeight } = useWindowDimensions();
+  const [progress] = useState(() => (slide ? new Animated.Value(0) : null));
+  const [height, setHeight] = useState(0);
+  const closing = useRef(false);
+  const reduceMotion = useRef(true);
+  const measured = height > 0;
+
+  useEffect(() => {
+    if (!progress || !visible || !measured) return;
+    let active = true;
+    closing.current = false;
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .catch(() => true)
+      .then((reduced) => {
+        if (!active || closing.current) return;
+        reduceMotion.current = reduced;
+        if (reduced) progress.setValue(1);
+        else
+          Animated.timing(progress, {
+            toValue: 1,
+            duration: 250,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }).start();
+      });
+    return () => {
+      active = false;
+      progress.stopAnimation();
+    };
+  }, [measured, progress, visible]);
+
+  function close() {
+    if (closing.current) return;
+    if (!progress || reduceMotion.current) {
+      onClose();
+      return;
+    }
+    closing.current = true;
+    Animated.timing(progress, {
+      toValue: 0,
+      duration: 180,
+      easing: Easing.in(Easing.quad),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) onClose();
+    });
+  }
+
+  const content = (
+    <SafeAreaView
+      accessibilityViewIsModal
+      style={[styles.sheet, slide && styles.slidingContent, compact && { paddingHorizontal: 6 }]}
+      edges={['bottom', 'left', 'right']}
+    >
+      <View style={styles.grip} />
+      <View style={[ui.row, { flexWrap: 'nowrap' }]}>
+        <Text ref={heading} accessible accessibilityRole="header" style={[ui.section, { flex: 1 }]}>
+          {title}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={closeLabel}
+          onPress={close}
+          style={styles.close}
+        >
+          <Icon name="close" color={colors.ink} />
+        </Pressable>
+      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+        {children}
+      </ScrollView>
+      {footer}
+    </SafeAreaView>
+  );
   return (
     <Modal
       visible={visible}
       transparent
-      animationType={animationType}
-      onRequestClose={onClose}
+      animationType={slide ? 'none' : 'fade'}
+      onRequestClose={close}
       onShow={() => focus(heading.current)}
       onDismiss={() => focus(trigger.current)}
     >
       {visible && (
         <KeyboardAvoidingView
-          style={styles.backdrop}
+          style={[styles.container, !slide && styles.backdrop]}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <SafeAreaView
-            accessibilityViewIsModal
-            style={[styles.sheet, compact && { paddingHorizontal: 6 }]}
-            edges={['bottom', 'left', 'right']}
-          >
-            <View style={styles.grip} />
-            <View style={[ui.row, { flexWrap: 'nowrap' }]}>
-              <Text
-                ref={heading}
-                accessible
-                accessibilityRole="header"
-                style={[ui.section, { flex: 1 }]}
+          {progress ? (
+            <>
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.backdrop, styles.fill, { opacity: progress }]}
+              />
+              <Animated.View
+                onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+                style={[
+                  styles.slidingPanel,
+                  {
+                    transform: [
+                      {
+                        translateY: progress.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [height || windowHeight, 0],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
               >
-                {title}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={closeLabel}
-                onPress={onClose}
-                style={styles.close}
-              >
-                <Icon name="close" color={colors.ink} />
-              </Pressable>
-            </View>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-              {children}
-            </ScrollView>
-            {footer}
-          </SafeAreaView>
+                {content}
+              </Animated.View>
+            </>
+          ) : (
+            content
+          )}
         </KeyboardAvoidingView>
       )}
     </Modal>
@@ -92,7 +169,11 @@ export function Sheet({
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: '#0E152C57', justifyContent: 'flex-end' },
+  container: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { backgroundColor: '#0E152C57' },
+  fill: { position: 'absolute', top: 0, left: 0, bottom: 0, right: 0 },
+  slidingPanel: { width: '100%', maxWidth: 640, maxHeight: '85%', alignSelf: 'center' },
+  slidingContent: { maxHeight: '100%', flexShrink: 1 },
   sheet: {
     paddingHorizontal: 20,
     paddingVertical: 12,

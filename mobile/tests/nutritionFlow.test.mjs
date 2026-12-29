@@ -89,7 +89,22 @@ test('Nutrition opens a bottom drawer with serving totals, then keeps ingredient
   await tap('Saved meals & recipes');
   const drawer = screen.root.findByType('Modal');
   assert.equal(drawer.props.visible, true);
-  assert.equal(drawer.props.animationType, 'slide');
+  assert.equal(drawer.props.animationType, 'none');
+  const [backdrop, panel] = drawer.findAllByType('AnimatedView');
+  const dim = Object.assign({}, ...backdrop.props.style);
+  const motion = Object.assign({}, ...panel.props.style).transform[0].translateY;
+  assert.equal(dim.position, 'absolute');
+  assert.equal(dim.transform, undefined);
+  assert.equal(dim.opacity, motion.value);
+  await act(async () => {
+    panel.props.onLayout({ nativeEvent: { layout: { height: 320 } } });
+    await flush();
+  });
+  assert.deepEqual(
+    Object.assign({}, ...panel.props.style).transform[0].translateY.outputRange,
+    [320, 0],
+  );
+  assert.equal(dim.opacity.value, 1);
   assert.equal(input(screen, 'Change diary date'), diary);
   assert.equal(
     input(screen, 'Test bowl · v2').props.accessibilityValue.text,
@@ -106,9 +121,29 @@ test('Nutrition opens a bottom drawer with serving totals, then keeps ingredient
   await tap('Close');
   assert.doesNotMatch(renderedTrainingText(screen), /Test oats|Synthetic portion assumption/);
   await tap('Library');
+  const panelOnReturn = screen.root.findAllByType('AnimatedView')[1];
+  await act(async () => {
+    panelOnReturn.props.onLayout({ nativeEvent: { layout: { height: 320 } } });
+    await flush();
+  });
+  const exit = Object.assign({}, ...panelOnReturn.props.style).transform[0].translateY.value;
   await tap('Close saved meals & recipes');
+  assert.equal(exit.value, 0);
   assert.equal(input(screen, 'Change diary date'), diary);
   assert.equal(input(screen, 'Saved meals & recipes').props.accessibilityState.expanded, false);
+  const { AccessibilityInfo, Animated } = await import('react-native');
+  t.mock.method(AccessibilityInfo, 'isReduceMotionEnabled', async () => true);
+  const timing = t.mock.method(Animated, 'timing');
+  await tap('Saved meals & recipes');
+  const reducedPanel = screen.root.findAllByType('AnimatedView')[1];
+  await act(async () => {
+    reducedPanel.props.onLayout({ nativeEvent: { layout: { height: 320 } } });
+    await flush();
+  });
+  const reduced = Object.assign({}, ...reducedPanel.props.style).transform[0].translateY;
+  assert.equal(reduced.value.value, 1);
+  await tap('Close saved meals & recipes');
+  assert.equal(timing.mock.callCount(), 0);
   assert.deepEqual(posts, []);
 });
 
