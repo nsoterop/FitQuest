@@ -1,8 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
-import { Page, Action, Notice, Tabs, colors, ui, type MainTab } from '../../components/Design';
-import { Icon } from '../../components/Icon';
-import { FoodField, foodLabels, SecondaryFoodAmounts } from './FoodDisplay';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { Text, View } from 'react-native';
+import { Page, Action, Notice, Tabs, ui, type MainTab } from '../../components/Design';
+import { Sheet } from '../../components/Sheet';
+import { MealCategory } from './MealCategory';
+import {
+  FoodField,
+  foodLabels,
+  SecondaryFoodAmounts,
+  MealRow,
+  FoodTotals,
+  IngredientDetails,
+} from './FoodDisplay';
 import {
   foodToday,
   foodTotal,
@@ -92,52 +100,25 @@ export function LibrarySummary({
   item,
   servings,
   ingredients = true,
+  showName = true,
 }: {
   item: LibraryItem;
   servings: number;
   ingredients?: boolean;
+  showName?: boolean;
 }) {
   const doc = libraryFood(item, servings, '2026-01-01', null, 'UTC');
   return (
     <View style={{ gap: 10 }}>
-      <Text style={ui.section}>{item.document.name}</Text>
+      {showName && <Text style={ui.section}>{item.document.name}</Text>}
       <Text style={ui.copy}>
         {item.document.meal} · Version {item.revision} · {item.document.yield} servings per batch
       </Text>
-      <Text style={ui.label}>{servings} servings</Text>
-      {nutrients.map((n) => {
-        const t = foodTotal([doc], n);
-        return (
-          <Text key={n} style={ui.copy}>
-            {foodLabels[n]}:{' '}
-            {t.known ? fmt(t.value) + (n === 'calories' ? ' kcal' : ' g') : 'Unknown'}
-            {t.known && t.unknown ? ` known subtotal · ${t.unknown} unknown` : ''}
-            {t.estimated ? ' · includes estimates' : ''}
-          </Text>
-        );
-      })}
-      <SecondaryFoodAmounts total={(n) => foodTotal([doc], n)} />
-      {item.document.assumptions.map((a, i) => (
-        <Notice key={i}>{a}</Notice>
-      ))}
-      {ingredients &&
-        item.document.ingredients.map((i, index) => (
-          <View key={index} style={{ gap: 4 }}>
-            <Text style={ui.label}>
-              {i.item.name} · {i.amount === 1 ? '' : `${i.amount} × `}
-              {i.item.portion}
-            </Text>
-            {nutrients.map((n) => (
-              <Text style={ui.copy} key={n}>
-                {n}:{' '}
-                {i.item.nutrients[n].value === null
-                  ? 'Unknown'
-                  : `${fmt(i.item.nutrients[n].value!)} ${n === 'calories' ? 'kcal' : 'g'} per base portion`}{' '}
-                · {sources[i.item.nutrients[n].source]}
-              </Text>
-            ))}
-          </View>
-        ))}
+      <Text style={ui.label}>
+        {servings} {servings === 1 ? 'serving' : 'servings'}
+      </Text>
+      <FoodTotals document={doc} />
+      {ingredients && <IngredientDetails document={doc} />}
     </View>
   );
 }
@@ -150,6 +131,7 @@ type Props = {
   onBack: () => void;
   date: string;
   sourceEntry: FoodEntry | null;
+  trigger?: RefObject<View | null>;
 };
 export function FoodLibraryScreen({
   userId,
@@ -160,6 +142,7 @@ export function FoodLibraryScreen({
   onBack,
   date,
   sourceEntry,
+  trigger,
 }: Props) {
   const [items, setItems] = useState<LibraryItem[] | null>(null),
     [draft, setDraft] = useState<LibraryDraft>(emptyLibraryDraft),
@@ -171,6 +154,7 @@ export function FoodLibraryScreen({
     [notice, setNotice] = useState(''),
     [blocked, setBlocked] = useState(false),
     [storageError, setStorageError] = useState(false);
+  const fallbackTrigger = useRef<View>(null);
   const live = useRef(true),
     running = useRef<AbortController | null>(null),
     ref = useRef(draft),
@@ -448,7 +432,7 @@ export function FoodLibraryScreen({
         : {
             kind: 'recipe',
             name: '',
-            meal: 'Meal',
+            meal: 'Other',
             yield: 1,
             defaultServings: 1,
             ingredients: [{ item: blank(), amount: 1 }],
@@ -503,9 +487,42 @@ export function FoodLibraryScreen({
         confirmConsumed: true,
       }
     : null;
+  const drawer = view === 'list' && !sourceEntry;
   function libraryFooter() {
+    if (drawer)
+      return (
+        ready && (
+          <View style={{ gap: 6, paddingTop: 10 }}>
+            <Action label="Create meal" disabled={disabled || hasDraft} onPress={createMeal} />
+            <Action
+              label="Enter recipe manually"
+              link
+              disabled={disabled || hasDraft}
+              onPress={() => edit()}
+            />
+          </View>
+        )
+      );
     if (view === 'list') return <Tabs nutrition value="nutrition" onChange={onTab} />;
     if (!ready) return;
+    if (view === 'detail' && item)
+      return (
+        <View style={ui.actions}>
+          <Action
+            label="Log this meal"
+            disabled={disabled || hasDraft}
+            onPress={() => {
+              change({
+                ...emptyLibraryDraft(),
+                editingId: item.id,
+                revision: item.revision,
+                fields: { servings: String(item.document.defaultServings), date, time: '' },
+              });
+              setView('log');
+            }}
+          />
+        </View>
+      );
     if (view === 'log' && item)
       return (
         <View style={ui.actions}>
@@ -574,28 +591,23 @@ export function FoodLibraryScreen({
       </View>
     );
   }
-  return (
-    <Page
-      onAccount={view === 'list' ? onAccount : undefined}
-      onBack={() => {
-        if (view === 'list') onBack();
-        else setView('list');
-      }}
-      backLabel={view === 'list' ? 'Food diary' : 'Library'}
-      scrollKey={view}
-      footer={libraryFooter()}
-    >
-      <Text style={ui.title}>
-        {view === 'edit'
-          ? draft.recipe
-            ? 'Create meal.'
-            : draft.editingId
-              ? 'Edit recipe.'
-              : 'Create meal.'
-          : view === 'log'
-            ? 'Log servings.'
-            : 'Saved meals & recipes.'}
-      </Text>
+  const content = (
+    <>
+      {!drawer && (
+        <Text accessibilityRole="header" style={ui.title}>
+          {view === 'detail' && item
+            ? item.document.name
+            : view === 'edit'
+              ? draft.recipe
+                ? 'Create meal.'
+                : draft.editingId
+                  ? 'Edit recipe.'
+                  : 'Create meal.'
+              : view === 'log'
+                ? 'Log servings.'
+                : 'Saved meals & recipes.'}
+        </Text>
+      )}
       {!!error && <Notice error>{error}</Notice>}
       {!!notice && <Notice>{notice}</Notice>}
       {draft.recipe?.pending && (
@@ -634,10 +646,12 @@ export function FoodLibraryScreen({
         <>
           {view === 'list' && (
             <>
-              <Text style={ui.copy}>
-                Reuse meals and recipes without AI. Saving to this library adds nothing to your
-                consumed totals.
-              </Text>
+              {!drawer && (
+                <Text style={ui.copy}>
+                  Reuse meals and recipes without AI. Saving to this library adds nothing to your
+                  consumed totals.
+                </Text>
+              )}
               {sourceEntry && !notice && (
                 <>
                   <Text style={ui.section}>{sourceEntry.document.name}</Text>
@@ -678,70 +692,48 @@ export function FoodLibraryScreen({
                 <Notice>No saved meals or recipes yet.</Notice>
               ) : (
                 items.map((i) => (
-                  <Pressable
+                  <MealRow
                     key={i.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={i.document.name + ' · v' + i.revision}
-                    style={[
-                      ui.row,
-                      {
-                        minHeight: 58,
-                        flexWrap: 'nowrap',
-                        paddingVertical: 10,
-                        borderBottomWidth: 1,
-                        borderColor: colors.line,
-                      },
-                    ]}
+                    revision={i.revision}
+                    document={libraryFood(i, i.document.defaultServings, date, null, zone)}
                     onPress={() => {
                       setSelected(i.id);
                       setView('detail');
                     }}
-                  >
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <Text style={ui.item}>{i.document.name}</Text>
-                      <Text style={ui.supporting}>
-                        {i.document.meal} · {i.document.defaultServings}{' '}
-                        {i.document.defaultServings === 1 ? 'serving' : 'servings'} · v{i.revision}
-                      </Text>
-                    </View>
-                    <Icon name="chevron-right" color={colors.action} />
-                  </Pressable>
+                  />
                 ))
               )}
-              <Text style={ui.section}>Add to your library</Text>
-              <Action label="Create meal" disabled={disabled || hasDraft} onPress={createMeal} />
-              <Action
-                label="Enter recipe manually"
-                link
-                disabled={disabled || hasDraft}
-                onPress={() => edit()}
-              />
-              <Action label="Reload library" link busy={busy} onPress={() => void load()} />
+              {!drawer && (
+                <>
+                  <Text style={ui.section}>Add to your library</Text>
+                  <Action
+                    label="Create meal"
+                    disabled={disabled || hasDraft}
+                    onPress={createMeal}
+                  />
+                  <Action
+                    label="Enter recipe manually"
+                    link
+                    disabled={disabled || hasDraft}
+                    onPress={() => edit()}
+                  />
+                </>
+              )}
+              {(error || !drawer) && (
+                <Action label="Reload library" link busy={busy} onPress={() => void load()} />
+              )}
             </>
           )}
           {view === 'detail' && item && (
             <>
-              <LibrarySummary item={item} servings={1} />
-              <Text style={ui.copy}>
-                Recipe edits affect future uses. Previously logged entries keep their recorded
-                version.
-              </Text>
-              <Action
-                label="Log this meal"
-                disabled={disabled || hasDraft}
-                onPress={() => {
-                  change({
-                    ...emptyLibraryDraft(),
-                    editingId: item.id,
-                    revision: item.revision,
-                    fields: { servings: String(item.document.defaultServings), date, time: '' },
-                  });
-                  setView('log');
-                }}
+              <LibrarySummary
+                item={item}
+                servings={item.document.defaultServings}
+                showName={false}
               />
               <Action
                 label="Edit saved recipe"
-                secondary
+                link
                 disabled={disabled || hasDraft}
                 onPress={() => edit(item)}
               />
@@ -762,7 +754,7 @@ export function FoodLibraryScreen({
                 </>
               )}
               {Number.isFinite(count) && count > 0 && count <= 100 && (
-                <LibrarySummary item={item} servings={count} ingredients={false} />
+                <LibrarySummary item={item} servings={count} />
               )}
               <View style={ui.row}>
                 {[0.5, 1, 1.5].map((n) => (
@@ -815,6 +807,9 @@ export function FoodLibraryScreen({
           {view === 'edit' && doc && !draft.recipe && (
             <>
               <Text style={ui.copy}>
+                {draft.editingId
+                  ? 'Edits apply to future logs. Earlier diary entries keep their recorded version. '
+                  : ''}
                 Enter nutrition per listed base portion. Ingredient amounts multiply those values;
                 batch yield divides the batch into servings. Blank nutrients stay unknown.
               </Text>
@@ -833,7 +828,11 @@ export function FoodLibraryScreen({
                 </>
               )}
               {field('Recipe name', doc.name, (v) => update({ ...doc, name: v }))}
-              {field('Meal category', doc.meal, (v) => update({ ...doc, meal: v }))}
+              <MealCategory
+                value={doc.meal}
+                disabled={disabled}
+                onChange={(meal) => update({ ...doc, meal })}
+              />
               {field(
                 'Batch yield (servings)',
                 draft.fields.yield ?? String(doc.yield),
@@ -996,6 +995,37 @@ export function FoodLibraryScreen({
           )}
         </>
       )}
-    </Page>
+    </>
+  );
+  if (drawer) {
+    return (
+      <Sheet
+        title="Saved meals & recipes"
+        visible
+        animationType="slide"
+        trigger={trigger ?? fallbackTrigger}
+        closeLabel="Close saved meals & recipes"
+        onClose={onBack}
+        footer={libraryFooter()}
+      >
+        {content}
+      </Sheet>
+    );
+  }
+  return (
+    <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}>
+      <Page
+        onAccount={view === 'list' ? onAccount : undefined}
+        onBack={() => {
+          if (view === 'list') onBack();
+          else setView('list');
+        }}
+        backLabel={view === 'list' ? 'Food diary' : 'Library'}
+        scrollKey={view}
+        footer={libraryFooter()}
+      >
+        {content}
+      </Page>
+    </View>
   );
 }

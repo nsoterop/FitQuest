@@ -10,9 +10,9 @@ import {
   type LibraryDocument,
 } from '../../../../backend/src/shared/foodContract';
 import { FoodField } from './FoodDisplay';
+import { MealCategory, mealCategories } from './MealCategory';
 import type { RecipeDraft } from './foodLibraryDraft';
 
-const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 export function recipeInputs(recipe: RecipeDraft) {
   const inputs = recipe.ingredients.map((i) => ({
     ...i,
@@ -24,7 +24,12 @@ export function recipeInputs(recipe: RecipeDraft) {
 }
 
 export function recipeEstimateInputs(doc: LibraryDocument, recipe: RecipeDraft) {
-  if (!doc.name.trim() || doc.name.length > 160 || !meals.includes(doc.meal) || !amount(doc.yield))
+  if (
+    !doc.name.trim() ||
+    doc.name.length > 160 ||
+    !mealCategories.includes(doc.meal) ||
+    !amount(doc.yield)
+  )
     return null;
   return recipeInputs(recipe);
 }
@@ -50,7 +55,6 @@ export function RecipeBuilder({
   const unitTrigger = useRef<View>(null);
   const units = useRef(new Map<number, View>());
   const { width, fontScale } = useWindowDimensions();
-  const compact = width >= 375 && fontScale <= 1.1;
   const stack = width < 350 || fontScale > 1.2;
   const canEstimate = recipeEstimateInputs(doc, recipe) !== null;
   function changeIngredient(index: number, patch: Partial<RecipeDraft['ingredients'][number]>) {
@@ -68,47 +72,11 @@ export function RecipeBuilder({
         disabled={disabled}
         onChange={(name) => onChange({ ...doc, name: name.slice(0, 160) }, yieldText)}
       />
-      <Text style={ui.label}>Meal type</Text>
-      <View
-        style={{
-          ...ui.row,
-          justifyContent: 'flex-start',
-          gap: 6,
-          flexWrap: compact ? 'nowrap' : 'wrap',
-        }}
-      >
-        {meals.map((meal) => (
-          <Pressable
-            key={meal}
-            accessibilityRole="button"
-            accessibilityLabel={meal}
-            accessibilityState={{ selected: doc.meal === meal, disabled }}
-            disabled={disabled}
-            onPress={() => onChange({ ...doc, meal }, yieldText)}
-            style={[
-              ui.button,
-              {
-                minHeight: 44,
-                minWidth: compact ? 0 : '46%',
-                paddingHorizontal: 4,
-                flex: 1,
-                borderRadius: 12,
-              },
-              doc.meal !== meal && ui.secondary,
-              disabled && ui.disabled,
-            ]}
-          >
-            <Text
-              style={[
-                ui.label,
-                { color: doc.meal === meal ? colors.surface : colors.ink, textAlign: 'center' },
-              ]}
-            >
-              {meal}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+      <MealCategory
+        value={doc.meal}
+        disabled={disabled}
+        onChange={(meal) => onChange({ ...doc, meal }, yieldText)}
+      />
       {recipe.ingredients.map((ingredient, index) => (
         <View
           key={index}
@@ -225,7 +193,7 @@ export function RecipeBuilder({
           />
           {!canEstimate && (
             <Text style={ui.copy}>
-              Enter a name, meal type and positive serving sizes for all ingredients.
+              Enter a name, meal category and positive serving sizes for all ingredients.
             </Text>
           )}
           {recipe.estimate && children}

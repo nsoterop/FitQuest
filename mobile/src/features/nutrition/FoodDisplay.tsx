@@ -1,15 +1,15 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Image, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import breakfast from '../../../assets/branding/meal-breakfast.png';
 import lunch from '../../../assets/branding/meal-lunch.png';
 import snack from '../../../assets/branding/meal-snack.png';
 import { Icon } from '../../components/Icon';
 import type { DailyNutrition } from '../../../../backend/src/shared/documentPlanContract';
-import { Notice, ui, colors } from '../../components/Design';
+import { Action, Notice, ui, colors } from '../../components/Design';
+import { Sheet } from '../../components/Sheet';
 import { useConversationScroll } from '../../components/ConversationScrollView';
 import {
   foodItemTotal,
-  foodNutrients,
   foodTotal,
   foodAverage,
   nutrients,
@@ -110,38 +110,72 @@ export function SecondaryFoodAmounts({
   );
 }
 
-// Short overlapping segments form an open arc without a native drawing dependency.
-function CalorieArc({ fraction }: { fraction: number }) {
-  const segments = 72;
-  const filled = Math.round(Math.max(0, Math.min(fraction, 1)) * segments);
+const arcSize = 168;
+const stroke = 12;
+const sweep = 300;
+const arcBounds = { position: 'absolute', width: arcSize, height: arcSize, top: 0 } as const;
+
+function Arc({ degrees, color }: { degrees: number; color: string }) {
+  const half = arcSize / 2;
+  const clip = {
+    position: 'absolute',
+    overflow: 'hidden',
+    top: 0,
+    width: half,
+    height: arcSize,
+  } as const;
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{ width: 168, height: 168, position: 'absolute', top: 0 }}
-    >
-      {Array.from({ length: segments + 1 }, (_, i) => (
-        <View
-          key={i}
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 78,
-            width: 12,
-            height: 168,
-            transform: [{ rotate: 215 + (290 * i) / segments + 'deg' }],
-          }}
-        >
+    <View style={[arcBounds, { left: 0, transform: [{ rotate: '210deg' }] }]}>
+      {/* Rotate the continuous border into each half of the ring, starting at twelve o'clock. */}
+      {[0, 1].map((side) => {
+        const angle = Math.min(180, degrees - side * 180);
+        if (angle <= 0) return null;
+        const left = side === 0 ? half : 0;
+        return (
+          <View key={side} style={[clip, { left }]}>
+            <View
+              style={[arcBounds, { left: -left, transform: [{ rotate: angle - 180 + 'deg' }] }]}
+            >
+              <View style={[clip, { left }]}>
+                <View
+                  style={[
+                    arcBounds,
+                    { left: -left, borderRadius: half, borderWidth: stroke, borderColor: color },
+                  ]}
+                />
+              </View>
+            </View>
+          </View>
+        );
+      })}
+      {[0, degrees].map((angle) => (
+        <View key={angle} style={[arcBounds, { left: 0, transform: [{ rotate: angle + 'deg' }] }]}>
           <View
             style={{
-              width: 12,
-              height: 12,
-              borderRadius: 6,
-              backgroundColor: filled > 0 && i <= filled ? colors.action : '#E9ECF3',
+              marginLeft: half - stroke / 2,
+              width: stroke,
+              height: stroke,
+              borderRadius: stroke / 2,
+              backgroundColor: color,
             }}
           />
         </View>
       ))}
+    </View>
+  );
+}
+
+function CalorieArc({ fraction }: { fraction: number }) {
+  const degrees = Math.max(0, Math.min(fraction, 1)) * sweep;
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      pointerEvents="none"
+      style={[arcBounds, { overflow: 'hidden' }]}
+    >
+      <Arc degrees={sweep} color="#E9ECF3" />
+      {degrees > 0 && <Arc degrees={degrees} color={colors.action} />}
     </View>
   );
 }
@@ -241,7 +275,22 @@ export function DiarySummary({
   );
 }
 
-export function MealRow({ document, onPress }: { document: FoodDocument; onPress: () => void }) {
+export function MealRow({
+  document,
+  onPress,
+  revision,
+}: {
+  document: FoodDocument;
+  onPress: () => void;
+  revision?: number;
+}) {
+  const subtitle =
+    revision === undefined
+      ? document.meal + (document.time ? ' · ' + document.time : '')
+      : document.meal +
+        ' · ' +
+        foodNumber(document.servings) +
+        (document.servings === 1 ? ' serving' : ' servings');
   const calories = foodTotal([document], 'calories');
   const meal = document.meal.toLowerCase();
   const image = meal === 'breakfast' ? breakfast : meal === 'snack' ? snack : lunch;
@@ -252,13 +301,12 @@ export function MealRow({ document, onPress }: { document: FoodDocument; onPress
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={'Open ' + document.name}
+      accessibilityLabel={
+        revision === undefined ? 'Open ' + document.name : document.name + ' · v' + revision
+      }
       accessibilityValue={{
         text:
-          document.meal +
-          ', ' +
-          amount +
-          (calories.unknown && calories.known ? ' known subtotal' : ''),
+          subtitle + ', ' + amount + (calories.unknown && calories.known ? ' known subtotal' : ''),
       }}
       onPress={onPress}
       style={[
@@ -286,10 +334,7 @@ export function MealRow({ document, onPress }: { document: FoodDocument; onPress
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={ui.item}>{document.name}</Text>
-        <Text style={ui.supporting}>
-          {document.meal}
-          {document.time ? ' · ' + document.time : ''}
-        </Text>
+        <Text style={ui.supporting}>{subtitle}</Text>
       </View>
       <View style={{ maxWidth: '32%', alignItems: 'flex-end' }}>
         <Text style={[ui.label, { textAlign: 'right' }]}>{amount}</Text>
@@ -300,53 +345,45 @@ export function MealRow({ document, onPress }: { document: FoodDocument; onPress
   );
 }
 
-export function FoodSummary({ document }: { document: FoodDocument }) {
+export function FoodTotals({ document }: { document: FoodDocument }) {
   return (
-    <View style={{ gap: 14 }}>
-      <Text style={ui.section}>{document.name}</Text>
-      <Text style={ui.copy}>
-        {document.date}
-        {document.time ? ' · ' + document.time : ''} · {document.meal} · {document.servings}{' '}
-        {document.recipe ? 'servings' : '× recorded portion'}
-      </Text>
-      {document.recipe && (
-        <Text style={ui.copy}>
-          Saved recipe version {document.recipe.revision} · batch yield {document.recipe.yield}.
-          Each ingredient uses its recorded amount; library edits do not change this entry.
-        </Text>
+    <View style={{ gap: 6 }}>
+      {nutrients.map((n) => {
+        const total = foodTotal([document], n);
+        return (
+          <View
+            key={n}
+            style={[
+              ui.row,
+              {
+                minHeight: 50,
+                borderBottomWidth: 1,
+                borderColor: colors.line,
+                paddingVertical: 8,
+              },
+            ]}
+          >
+            <Text style={ui.copy}>{labels[n]}</Text>
+            <Text style={[ui.item, { flexShrink: 1, textAlign: 'right' }]}>
+              {total.known
+                ? (total.estimated ? '≈ ' : '') + foodNumber(total.value) + ' ' + foodUnit(n)
+                : 'Unknown'}
+              {!!total.known && !!total.unknown && ' · known subtotal'}
+            </Text>
+          </View>
+        );
+      })}
+      <SecondaryFoodAmounts total={(n) => foodTotal([document], n)} />
+    </View>
+  );
+}
+
+function IngredientBreakdown({ document }: { document: FoodDocument }) {
+  return (
+    <>
+      {!!document.assumptions.length && (
+        <Notice title="Assumptions">{document.assumptions.join('\n')}</Notice>
       )}
-      {document.assumptions.map((a, i) => (
-        <Notice key={i} title="Assumption">
-          {a}
-        </Notice>
-      ))}
-      <View>
-        {foodNutrients.map((n) => {
-          const total = foodTotal([document], n);
-          return (
-            <View
-              key={n}
-              style={[
-                ui.row,
-                {
-                  minHeight: 50,
-                  borderBottomWidth: 1,
-                  borderColor: colors.line,
-                  paddingVertical: 8,
-                },
-              ]}
-            >
-              <Text style={ui.copy}>{labels[n]}</Text>
-              <Text style={ui.item}>
-                {total.known
-                  ? (total.estimated ? '≈ ' : '') + foodNumber(total.value) + ' ' + foodUnit(n)
-                  : 'Unknown'}
-                {!!total.known && !!total.unknown && ' · known subtotal'}
-              </Text>
-            </View>
-          );
-        })}
-      </View>
       <Text style={ui.item}>Ingredients</Text>
       {document.items.map((item, i) => (
         <View
@@ -374,6 +411,63 @@ export function FoodSummary({ document }: { document: FoodDocument }) {
           <SecondaryFoodAmounts total={(n) => foodItemTotal(document, i, n)} />
         </View>
       ))}
+    </>
+  );
+}
+
+export function IngredientDetails({ document }: { document: FoodDocument }) {
+  const trigger = useRef<View>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Action
+        label="Ingredient details"
+        icon="info"
+        link
+        buttonRef={trigger}
+        expanded={open}
+        onPress={() => setOpen(true)}
+      />
+      <Sheet
+        title="Ingredient details"
+        visible={open}
+        trigger={trigger}
+        onClose={() => setOpen(false)}
+      >
+        <Text style={ui.item}>{document.name}</Text>
+        <IngredientBreakdown document={document} />
+      </Sheet>
+    </>
+  );
+}
+
+export function FoodSummary({
+  document,
+  compact = false,
+}: {
+  document: FoodDocument;
+  compact?: boolean;
+}) {
+  return (
+    <View style={{ gap: 14 }}>
+      <Text style={ui.section}>{document.name}</Text>
+      <Text style={ui.copy}>
+        {document.date}
+        {document.time ? ' · ' + document.time : ''} · {document.meal} · {document.servings}{' '}
+        {document.recipe ? 'servings' : '× recorded portion'}
+      </Text>
+      {document.recipe && (
+        <Text style={ui.copy}>
+          Saved recipe version {document.recipe.revision} · batch yield {document.recipe.yield}.
+          Each ingredient uses its recorded amount; library edits do not change this entry.
+        </Text>
+      )}
+      <FoodTotals document={document} />
+      {compact ? (
+        <IngredientDetails document={document} />
+      ) : (
+        <IngredientBreakdown document={document} />
+      )}
     </View>
   );
 }

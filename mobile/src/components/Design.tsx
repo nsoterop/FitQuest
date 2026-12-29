@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import brandMark from '../../assets/branding/mark.png';
 import { Icon, type IconName } from './Icon';
@@ -141,6 +141,7 @@ export function Action({
   compact = false,
   selected,
   expanded,
+  buttonRef,
   link = false,
   danger = false,
 }: {
@@ -154,12 +155,14 @@ export function Action({
   compact?: boolean;
   selected?: boolean;
   expanded?: boolean;
+  buttonRef?: RefObject<View | null>;
   link?: boolean;
   danger?: boolean;
 }) {
   const accent = secondary || link;
   return (
     <Pressable
+      ref={buttonRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{

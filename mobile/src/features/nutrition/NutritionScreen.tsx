@@ -2,6 +2,7 @@ import { DiaryDatePicker } from './DiaryDatePicker';
 import { nutritionTargetRequest, TrainingError } from '../training/trainingApi';
 import type { AcceptedNutrition } from '../../../../backend/src/shared/documentPlanContract';
 import { FoodLibraryScreen } from './FoodLibraryScreen';
+import { MealCategory } from './MealCategory';
 import { SavedMealPicker } from './SavedMealPicker';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, Text, View } from 'react-native';
@@ -72,6 +73,7 @@ function AccountNutritionScreen({
   active = true,
   targetVersion = '',
 }: Props) {
+  const libraryTrigger = useRef<View>(null);
   const [library, setLibrary] = useState(false),
     [picking, setPicking] = useState(false),
     [librarySource, setLibrarySource] = useState<FoodEntry | null>(null);
@@ -511,23 +513,6 @@ function AccountNutritionScreen({
         }}
       />
     );
-  if (library)
-    return (
-      <FoodLibraryScreen
-        userId={userId}
-        accessToken={accessToken}
-        onSessionEnded={onSessionEnded}
-        onAccount={onAccount}
-        onTab={onTab}
-        date={date}
-        sourceEntry={librarySource}
-        onBack={() => {
-          setLibrary(false);
-          setLibrarySource(null);
-          void load();
-        }}
-      />
-    );
   function foodFooter() {
     if (view === 'diary' || view === 'trends') {
       return (
@@ -585,7 +570,7 @@ function AccountNutritionScreen({
       </View>
     );
   }
-  return (
+  const page = (
     <Page
       onAccount={view === 'diary' || view === 'trends' ? onAccount : undefined}
       onBack={
@@ -699,6 +684,8 @@ function AccountNutritionScreen({
                   <DiarySummary documents={diaryTotals} target={daily} />
                   <Action
                     label="Saved meals & recipes"
+                    buttonRef={libraryTrigger}
+                    expanded={library}
                     icon="book"
                     secondary
                     disabled={busy || blocked}
@@ -827,7 +814,7 @@ function AccountNutritionScreen({
                     ...draft,
                     document: doc ?? {
                       name: '',
-                      meal: 'Meal',
+                      meal: 'Other',
                       date: draft.date,
                       time: null,
                       timeZone: draft.timeZone,
@@ -897,7 +884,11 @@ function AccountNutritionScreen({
                 recorded values.
               </Text>
               {field('Meal name', doc.name, (v) => updateDoc({ ...doc, name: v }))}
-              {field('Meal category', doc.meal, (v) => updateDoc({ ...doc, meal: v }))}
+              <MealCategory
+                value={doc.meal}
+                disabled={busy || blocked}
+                onChange={(meal) => updateDoc({ ...doc, meal })}
+              />
               {field('Consumed date (YYYY-MM-DD)', doc.date, (v) => updateDoc({ ...doc, date: v }))}
               {field('Time eaten (HH:MM, optional)', doc.time ?? '', (v) =>
                 updateDoc({ ...doc, time: v || null }),
@@ -975,7 +966,7 @@ function AccountNutritionScreen({
           {view === 'detail' && entry && (
             <>
               <Text style={ui.title}>Food entry.</Text>
-              <FoodSummary document={entry.document} />
+              <FoodSummary document={entry.document} compact />
               <Action
                 label="Save meal to library"
                 link
@@ -1043,5 +1034,33 @@ function AccountNutritionScreen({
         </>
       )}
     </Page>
+  );
+  return (
+    <>
+      <View
+        style={ui.screen}
+        accessibilityElementsHidden={library}
+        importantForAccessibility={library ? 'no-hide-descendants' : 'auto'}
+      >
+        {page}
+      </View>
+      {library && (
+        <FoodLibraryScreen
+          userId={userId}
+          accessToken={accessToken}
+          onSessionEnded={onSessionEnded}
+          onAccount={onAccount}
+          onTab={onTab}
+          date={date}
+          sourceEntry={librarySource}
+          trigger={libraryTrigger}
+          onBack={() => {
+            setLibrary(false);
+            setLibrarySource(null);
+            void load();
+          }}
+        />
+      )}
+    </>
   );
 }

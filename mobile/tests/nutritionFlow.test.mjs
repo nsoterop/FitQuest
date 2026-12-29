@@ -53,6 +53,65 @@ async function mountFood(extra = {}) {
   return screen;
 }
 
+test('Nutrition opens a bottom drawer with serving totals, then keeps ingredients and assumptions in details', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const document = libraryFromEntry(foodFixture());
+  Object.assign(document, {
+    name: 'Test bowl',
+    meal: 'Lunch',
+    yield: 2,
+    defaultServings: 1.5,
+    assumptions: ['Synthetic portion assumption'],
+  });
+  document.ingredients[0].item.nutrients.calories = { value: 400, source: 'estimated' };
+  document.ingredients[0].item.name = 'Test oats';
+  const item = { id: randomUUID(), revision: 2, document };
+  const posts = [];
+  globalThis.fetch = async (url, options) => {
+    if (options.method !== 'GET') posts.push(options.body);
+    const path = new URL(url).pathname;
+    const result = path.endsWith('/food-library')
+      ? { items: [item] }
+      : path.endsWith('/training/nutrition')
+        ? { target: null }
+        : emptyFood();
+    return { status: 200, json: async () => structuredClone(result) };
+  };
+  const screen = await mountFood();
+  t.after(() => act(() => screen.unmount()));
+  const tap = async (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+      await flush();
+    });
+  const diary = input(screen, 'Change diary date');
+  await tap('Saved meals & recipes');
+  const drawer = screen.root.findByType('Modal');
+  assert.equal(drawer.props.visible, true);
+  assert.equal(drawer.props.animationType, 'slide');
+  assert.equal(input(screen, 'Change diary date'), diary);
+  assert.equal(
+    input(screen, 'Test bowl · v2').props.accessibilityValue.text,
+    'Lunch · 1.5 servings, ≈ 300 kcal',
+  );
+  await tap('Test bowl · v2');
+  assert.match(renderedTrainingText(screen), /≈ 300 kcal/);
+  assert.match(renderedTrainingText(screen), /Unknown/);
+  assert.doesNotMatch(renderedTrainingText(screen), /Test oats|Synthetic portion assumption/);
+  await tap('Ingredient details');
+  assert.match(renderedTrainingText(screen), /Test oats/);
+  assert.match(renderedTrainingText(screen), /Synthetic portion assumption/);
+  assert.match(renderedTrainingText(screen), /300 kcal · AI estimate/);
+  await tap('Close');
+  assert.doesNotMatch(renderedTrainingText(screen), /Test oats|Synthetic portion assumption/);
+  await tap('Library');
+  await tap('Close saved meals & recipes');
+  assert.equal(input(screen, 'Change diary date'), diary);
+  assert.equal(input(screen, 'Saved meals & recipes').props.accessibilityState.expanded, false);
+  assert.deepEqual(posts, []);
+});
+
 test('saved meal picker adds multiple portions together, preserves the date and returns to the diary', async (t) => {
   globalThis.__fitquestSecure.clear();
   const items = ['Test lunch', 'Test snack'].map((name, i) => ({
@@ -593,7 +652,17 @@ test('meal builder estimates a batch once, recovers the lost reply and saves wit
     act(async () => input(screen, label).props.onChangeText(value));
   await tap('Create meal');
   await fill('Name', 'Morning bowl');
-  await tap('Breakfast');
+  await tap('Meal category');
+  assert.deepEqual(
+    screen.root
+      .findAllByType('Pressable')
+      .filter((n) => n.props.accessibilityRole === 'radio')
+      .map((n) => n.props.accessibilityLabel),
+    ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Other'],
+  );
+  await tap('Other');
+  assert.equal(input(screen, 'Meal category').props.accessibilityValue.text, 'Other');
+  assert.equal(input(screen, 'Meal category').props.accessibilityState.expanded, false);
   await tap('Add ingredient');
   await fill('Ingredient 1, name', 'Oats');
   await fill('Ingredient 1, brand name (optional)', 'Example');
@@ -628,7 +697,7 @@ test('meal builder estimates a batch once, recovers the lost reply and saves wit
   assert.equal(posts.length, 1);
   await tap('Save meal');
   assert.equal(posts[1].estimateOperation, posts[0].operationId);
-  assert.equal(saved.document.meal, 'Breakfast');
+  assert.equal(saved.document.meal, 'Other');
   assert.equal(saved.document.ingredients[0].item.name, 'Oats · Example');
   assert.equal(saved.document.ingredients[1].item.portion, '0.5 cup');
   assert.equal(posts.length, 2);
@@ -665,6 +734,8 @@ test('library preserves editor draft, supplied/unknown nutrients, ingredient sca
   };
   let screen = await mountLibrary();
   await act(async () => press(screen, 'Enter recipe manually'));
+  await act(async () => press(screen, 'Meal category'));
+  await act(async () => press(screen, 'Lunch'));
   for (const [key, value] of [
     ['Recipe name', 'Test bowl'],
     ['Ingredient 1, Ingredient name', 'Oats'],
@@ -681,6 +752,7 @@ test('library preserves editor draft, supplied/unknown nutrients, ingredient sca
   t.after(async () => act(async () => screen.unmount()));
   await act(async () => press(screen, 'Resume library draft'));
   assert.equal(input(screen, 'Recipe name').props.value, 'Test bowl');
+  assert.equal(input(screen, 'Meal category').props.accessibilityValue.text, 'Lunch');
   assert.equal(input(screen, 'Batch yield (servings)').props.value, '2');
   await act(async () => {
     press(screen, 'Save recipe');
@@ -690,6 +762,17 @@ test('library preserves editor draft, supplied/unknown nutrients, ingredient sca
   assert.equal(posts[0].document.ingredients[0].item.nutrients.protein.value, null);
   assert.match(text(screen), /Earlier diary entries are unchanged/);
   await act(async () => press(screen, 'Test bowl · v1'));
+  await act(async () => press(screen, 'Edit saved recipe'));
+  await act(async () => press(screen, 'Meal category'));
+  assert.equal(input(screen, 'Lunch').props.accessibilityState.checked, true);
+  await act(async () => press(screen, 'Snack'));
+  await act(async () => {
+    press(screen, 'Save new recipe version');
+    await flush();
+  });
+  assert.equal(posts.at(-1).expectedRevision, 1);
+  assert.equal(posts.at(-1).document.meal, 'Snack');
+  await act(async () => press(screen, 'Test bowl · v2'));
   await act(async () => press(screen, 'Log this meal'));
   await act(async () => press(screen, '0.5 servings'));
   assert.match(text(screen), /120/);

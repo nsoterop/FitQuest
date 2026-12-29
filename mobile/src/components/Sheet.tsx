@@ -28,6 +28,7 @@ export function Sheet({
   closeLabel = 'Close',
   footer,
   compact = false,
+  animationType = 'fade',
   children,
 }: {
   title: string;
@@ -37,6 +38,7 @@ export function Sheet({
   closeLabel?: string;
   footer?: ReactNode;
   compact?: boolean;
+  animationType?: 'fade' | 'slide';
   children: ReactNode;
 }) {
   const heading = useRef<Text>(null);
@@ -44,7 +46,7 @@ export function Sheet({
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType={animationType}
       onRequestClose={onClose}
       onShow={() => focus(heading.current)}
       onDismiss={() => focus(trigger.current)}
