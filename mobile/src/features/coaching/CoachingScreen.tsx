@@ -50,9 +50,9 @@ const errors: Record<string, string> = {
   storage_limit: 'This draft is full. Your current plan and replies are saved.',
   budget_exhausted: 'The AI allowance could not cover this request.',
   interrupted: 'The request was interrupted. Your earlier work is saved.',
-  invalid_coaching_week: 'The formatting could not be verified. The original week is still saved.',
+  invalid_coaching_week: 'The week could not be verified. Your earlier work is saved.',
   coaching_session_mismatch:
-    'The workouts did not match the separate sessions in your template. Your original workouts are saved. Review them before trying again.',
+    'The workouts did not match the separate sessions in your template. Your template is saved.',
   provider_error: 'The AI request did not finish. Your earlier work is saved.',
   incomplete: 'The AI response was incomplete. Your earlier work is saved.',
   refused: 'The AI could not complete the request. Your earlier work is saved.',
@@ -775,7 +775,7 @@ export function CoachingScreen(props: Props) {
                       ? paragraph(
                           'One metered OpenAI request prepares your saved workouts for tracking.',
                         )
-                      : paragraph('Uses two metered OpenAI requests.')}
+                      : paragraph('Uses one metered OpenAI request.')}
                 {canCreate && (
                   <Action
                     label={
@@ -791,7 +791,7 @@ export function CoachingScreen(props: Props) {
                     onPress={usePlan}
                   />
                 )}
-                {draft.week && !draft.savedPlanId && (
+                {draft.week?.text && !draft.savedPlanId && (
                   <>
                     <Action
                       label={showWeekText ? 'Hide saved workouts' : 'Show saved workouts'}

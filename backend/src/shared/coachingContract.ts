@@ -192,7 +192,7 @@ export type CoachingExtras = (typeof coachingExtras)[number];
 
 export type CoachingCommand = { operationId: string; revision: number } & (
   | { kind: 'send'; text: string }
-  | { kind: 'week'; start: string; extras?: CoachingExtras }
+  | { kind: 'week'; start: string; extras?: CoachingExtras; structured?: true }
   | { kind: 'format' }
 );
 export type CoachingReceipt = {
@@ -208,7 +208,8 @@ export type CoachingView = {
   messages: CoachingMessage[];
   proposedPlan: string | null;
   hasProposal?: boolean;
-  week: { dates: string[]; text: string } | null;
+  // Only interrupted or legacy two-step weeks need the original prose.
+  week: { dates: string[]; text?: string } | null;
   starts: string[];
   savedPlanId: string | null;
   receipts: CoachingReceipt[];

@@ -386,7 +386,12 @@ export function buildApp(
                 revision: { type: 'integer', minimum: 1 },
                 operationId: { type: 'string', format: 'uuid' },
                 ...fields,
-                ...(kind === 'week' ? { extras: { type: 'string', enum: coachingExtras } } : {}),
+                ...(kind === 'week'
+                  ? {
+                      extras: { type: 'string', enum: coachingExtras },
+                      structured: { const: true },
+                    }
+                  : {}),
               },
             })),
           },

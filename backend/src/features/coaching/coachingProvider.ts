@@ -16,6 +16,7 @@ import { checkedSummary, summaryCategories } from '../planning/trainingSummary.j
 import { athleteDataPolicy } from '../../ai/athleteDataPolicy.js';
 import { sessionTimeGuidance } from '../planning/sessionTimeGuidance.js';
 import type { ExerciseTarget } from '../../shared/exerciseLogging.js';
+import { Ajv } from 'ajv';
 
 function targetNumbers(target: ExerciseTarget) {
   return target.kind === 'run_walk'
@@ -33,6 +34,7 @@ function object(properties: Record<string, unknown>) {
 }
 
 export const coachingFormatName = 'coaching_week_v1';
+export const coachingWeekName = 'coaching_week_v2';
 const schema = object({
   week: object({ days: documentSchema.properties.days }),
   facts: {
@@ -47,13 +49,19 @@ const schema = object({
   },
 });
 
-type FormatSource = {
+const validateWeek = new Ajv({ strict: true }).compile(schema);
+type WeekSource = {
   dates: string[];
-  text: string;
   reports: string[];
   workoutExtras?: string;
   sessionsByDay?: string[][];
-};
+} & (
+  | { text: string }
+  | {
+      plan: string;
+      profile?: { heightInches: number; age: number; weightLb: number; gender: string };
+    }
+);
 export const coachingReplyName = 'coaching_template_v3';
 export const coachingQuestionLimit = 2;
 const { summaryLines, summaryLength, scheduleLength } = coachingPreviewLimits;
@@ -207,7 +215,7 @@ export function prepareCoaching(
   input: CoachingMessage[],
   tokens: number,
   kind: CoachingCommand['kind'],
-  format?: FormatSource,
+  weekSource?: WeekSource,
   remainingQuestions = coachingQuestionLimit,
   firstCoachingPrompt?: string,
 ) {
@@ -225,12 +233,20 @@ export function prepareCoaching(
     service_tier: 'default',
     reasoning: { effort: 'low' },
     max_output_tokens: tokens,
-    ...(format
+    ...(weekSource
       ? {
           instructions: [
             athleteDataPolicy,
-            'You only format a saved week. Use the seven provided dates in order. Preserve every session, workout order, rest day, exercise and dose, including each named strength superset exercise as its own row. Never replan, add options, supply missing numbers, or add nutrition. Copy exercise names and dose wording faithfully. Combine related table cells, including rest and effort, into the prescription. Preserve both sessions of a split day and distinguish optional recovery from a rest day with no planned session.',
-            ...(format.sessionsByDay
+            ...('plan' in weekSource
+              ? [
+                  'Build the first detailed week directly from the approved template, athlete reports and any supplied profile. Use the seven dates in order. Preserve the template’s training days, sessions, order and rest days. Follow the athlete’s preferences and limitations, prioritizing their most recent reports. Respect workoutExtras unless the athlete gave a more specific instruction. Do not add nutrition.',
+                  sessionTimeGuidance,
+                  'Give each session a title, goal, timing if useful, realistic total duration range and ordered exercises. For each exercise write a concise, readable prescription with the same dose as its structured fields. Keep rest and effort cues in the prescription and additional technique guidance in logging.description. Use null for unknown or inapplicable logging values. Do not invent a load or weight basis.',
+                ]
+              : [
+                  'You only format a saved week. Use the seven provided dates in order. Preserve every session, workout order, rest day, exercise and dose, including each named strength superset exercise as its own row. Never replan, add options, supply missing numbers, or add nutrition. Copy exercise names and dose wording faithfully. Combine related table cells, including rest and effort, into the prescription. Preserve both sessions of a split day and distinguish optional recovery from a rest day with no planned session.',
+                ]),
+            ...(weekSource.sessionsByDay
               ? [
                   'Use sessionsByDay as the exact ordered list of session titles for each day. Match each workout to its own session entry and copy its title exactly. Keep same-day workouts separate. Empty lists have no sessions. Never merge sessions or invent exercises to fill a missing workout.',
                 ]
@@ -240,8 +256,15 @@ export function prepareCoaching(
             targetInstruction,
             'Separately summarize user-reported constraints in facts, covering goals, availability, equipment, experience and limitations. Mark facts model_inference when summarized from reports and unknown when missing. Do not assume or invent facts.',
           ].join('\n'),
-          text: { format: { type: 'json_schema', name: coachingFormatName, schema, strict: true } },
-          input: JSON.stringify(format),
+          text: {
+            format: {
+              type: 'json_schema',
+              name: 'plan' in weekSource ? coachingWeekName : coachingFormatName,
+              schema,
+              strict: true,
+            },
+          },
+          input: JSON.stringify(weekSource),
         }
       : kind === 'send'
         ? {
@@ -277,10 +300,12 @@ export function prepareCoaching(
 
 export function formattedCoachingWeek(
   value: unknown,
-  source: { text: string; dates: string[] },
+  source: { text?: string; dates: string[] },
   sessionsByDay?: string[][],
 ) {
   if (!value || typeof value !== 'object') throw new OnboardingError(422, 'invalid_coaching_week');
+  if (source.text === undefined && !validateWeek(value))
+    throw new OnboardingError(422, 'invalid_coaching_week');
   const result = value as { week: { days?: unknown }; facts: unknown };
   const facts = checkedSummary(result.facts);
   if (
@@ -330,25 +355,28 @@ export function formattedCoachingWeek(
     })
   )
     throw new OnboardingError(422, 'coaching_session_mismatch');
-  const original = normalized(source.text);
-  const sourceNumbers = new Set(numbers(source.text));
-  const sourceAmounts = new Set([...sourceNumbers].map(Number));
+  const original = source.text === undefined ? null : normalized(source.text);
+  const sourceNumbers = new Set(numbers(source.text ?? ''));
   if (
     !week.days.some((day) => day.sessions.length) ||
     week.days.some((day) =>
       day.sessions.some((session) =>
-        session.exercises.some(
-          (exercise) =>
-            (!original.includes(normalized(exercise.exercise)) &&
-              !original.includes(
-                normalized(exercise.exercise).replace(/^[a-z][1-4](?:[.):]|\s+·)?\s+(?=\S)/i, ''),
-              )) ||
-            numbers(exercise.prescription).some((value) => !sourceNumbers.has(value)) ||
-            (exercise.target &&
-              targetNumbers(exercise.target).some(
-                (value) => value != null && !sourceAmounts.has(value),
-              )),
-        ),
+        session.exercises.some((exercise) => {
+          const amounts = numbers(exercise.prescription);
+          if (exercise.target) {
+            const values = amounts.map(Number);
+            if (targetNumbers(exercise.target).some((n) => n != null && !values.includes(n)))
+              return true;
+          }
+          // Only the legacy formatter has an earlier prose week to compare against.
+          if (original === null) return false;
+          const name = normalized(exercise.exercise);
+          const plainName = name.replace(/^[a-z][1-4](?:[.):]|\s+·)?\s+(?=\S)/i, '');
+          return (
+            (!original.includes(name) && !original.includes(plainName)) ||
+            amounts.some((value) => !sourceNumbers.has(value))
+          );
+        }),
       ),
     )
   ) {

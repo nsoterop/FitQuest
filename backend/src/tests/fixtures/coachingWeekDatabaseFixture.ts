@@ -6,7 +6,11 @@ import type { Pool } from 'pg';
 import { buildApp } from '../../app.js';
 import type { OnboardingProvider, ProviderResult } from '../../ai/onboardingProvider.js';
 import type { ProfileStore } from '../../features/account/profileStore.js';
-import { coachingReply, formattedCoachingWeek } from '../../features/coaching/coachingProvider.js';
+import {
+  coachingReply,
+  formattedCoachingWeek,
+  prepareCoaching,
+} from '../../features/coaching/coachingProvider.js';
 import { coachingService } from '../../features/coaching/coaching.js';
 import { prepareDocument } from '../../features/planning/documentPlanning.js';
 import { planningService } from '../../features/planning/planning.js';
@@ -29,7 +33,7 @@ export async function verifyCoachingWeekDatabase(
   profiles: ProfileStore,
 ) {
   await t.test(
-    'coaching caps clarification, serves the compact preview and accepts the formatted week without spending',
+    'coaching caps clarification, creates a structured week in one call and accepts it for free',
     async () => {
       const account = { userId: randomUUID(), sessionId: randomUUID() };
       const other = { userId: randomUUID(), sessionId: randomUUID() };
@@ -245,7 +249,7 @@ Respond only with the weekly plan template proposal that we alter week by week a
       const openReply = new Promise<ProviderResult>((resolve) => {
         finishReply = resolve;
       });
-      let formatFails = true;
+      let weekFails = true;
       const secondQuestion = 'What equipment do you have available?';
       const equipment = 'I have dumbbells and a bench.';
       let dates: string[] = [];
@@ -313,26 +317,23 @@ Respond only with the weekly plan template proposal that we alter week by week a
             ]);
             return { proposal, usage };
           }
-          if (calls.length === 4) {
-            assert(!body.includes('planPreview'));
-            assert(!body.includes('replyKind'));
-            assert.deepEqual(wire.input.slice(0, 6), [
-              { role: 'user', content: goal },
-              { role: 'assistant', content: question },
-              { role: 'user', content: correction },
-              { role: 'assistant', content: secondQuestion },
-              { role: 'user', content: equipment },
-              { role: 'assistant', content: revisedProposal },
-            ]);
-            assert.match(
-              wire.input[6].content,
-              /Keep its training days, sessions, order and rest days/,
-            );
-            assert.match(wire.input[6].content, new RegExp(dates[0]!));
-            assert.match(wire.input[6].content, new RegExp(dates[6]!));
-            assert.match(wire.input[6].content, /one separate workout with its own heading/);
-            assert.ok(wire.input[6].content.includes(JSON.stringify(sessionsByDay)));
-            assert.match(wire.input[6].content, /warm-up and cooldown separately outside/);
+          if (wire.text?.format.name === 'coaching_week_v2') {
+            const data = JSON.parse(wire.input);
+            assert.deepEqual(data.dates, dates);
+            assert.deepEqual(data.sessionsByDay, sessionsByDay);
+            assert.deepEqual(data.reports, [goal, correction, equipment]);
+            assert.deepEqual(data.profile, {
+              heightInches: 70,
+              age: 36,
+              weightLb: 165,
+              gender: 'Male',
+            });
+            assert.equal(data.plan, revisedProposal);
+            assert.equal(data.text, undefined);
+            assert.match(data.workoutExtras, /warm-up and cooldown separately outside/);
+            assert.equal(wire.max_output_tokens, 8000);
+            assert.equal(wire.text.format.strict, true);
+            assert.match(wire.instructions, /Keep same-day workouts separate/);
             assert.match(wire.instructions, /per session or for the whole day/);
             assert.match(wire.instructions, /aim close to it without exceeding it/);
             assert.match(
@@ -342,26 +343,18 @@ Respond only with the weekly plan template proposal that we alter week by week a
             assert.match(wire.instructions, /reduce sets or accessories first/);
             assert.match(wire.instructions, /separately outside the main-workout cap/);
             assert.doesNotMatch(wire.instructions, /Never combine questions and a plan/);
-            assert.equal(wire.text, undefined);
-            return { rawText: weekText, usage };
+          } else {
+            assert.equal(wire.text.format.name, 'coaching_week_v1');
+            assert.equal(JSON.parse(wire.input).text, weekText);
+            assert.match(wire.instructions, /Never replan/);
           }
-          assert.equal(wire.text.format.name, 'coaching_week_v1');
-          assert.equal(JSON.parse(wire.input).text, weekText);
-          assert.deepEqual(JSON.parse(wire.input).sessionsByDay, sessionsByDay);
-          assert.match(wire.instructions, /Keep same-day workouts separate/);
-          assert.equal(JSON.parse(wire.input).reports.at(-1), equipment);
-          assert.match(JSON.parse(wire.input).workoutExtras, /separately outside/);
-          assert.equal(typeof wire.instructions, 'string');
-          assert.doesNotMatch(wire.instructions, /Never combine questions and a plan/);
-          assert.match(wire.instructions, /Never replan/);
           assert.match(wire.instructions, /structured target/);
           const target = { kind: 'duration', value: 20, unit: 'min', max: null, side: null };
           assert.match(
             wire.instructions,
             /retain explicit duration targets and time limits from the user reports/,
           );
-          assert.doesNotMatch(wire.instructions, /reduce sets or accessories/);
-          if (formatFails) return { failure: 'incomplete', usage };
+          if (weekFails) return { failure: 'incomplete', usage };
           const session = (
             title: string,
             exercise: string,
@@ -379,6 +372,13 @@ Respond only with the weekly plan template proposal that we alter week by week a
                 prescription,
                 target: exercise === 'Easy run' ? target : null,
                 loggingMode: exercise === 'Step-up' ? 'reps' : 'completion',
+                logging: {
+                  version: 1,
+                  setCount: exercise === 'Step-up' ? 3 : null,
+                  reps: exercise === 'Step-up' ? { min: 8, max: 10 } : null,
+                  load: null,
+                  description: null,
+                },
               },
             ],
           });
@@ -401,7 +401,10 @@ Respond only with the weekly plan template proposal that we alter week by week a
           };
           const merged = structuredClone(formatted);
           const invented = structuredClone(formatted);
-          invented.week.days[0]!.sessions[0]!.exercises[0]!.target!.value = 43;
+          invented.week.days[0]!.sessions[0]!.exercises[0]!.target!.value = 90;
+          assert.throws(() => formattedCoachingWeek(invented, { dates }, sessionsByDay), {
+            code: 'invalid_coaching_week',
+          });
           assert.throws(
             () => formattedCoachingWeek(invented, { dates, text: weekText }, sessionsByDay),
             { code: 'invalid_coaching_week' },
@@ -414,16 +417,14 @@ Respond only with the weekly plan template proposal that we alter week by week a
               exercises: [...first!.exercises, ...second!.exercises],
             },
           ];
-          assert.throws(
-            () => formattedCoachingWeek(merged, { dates, text: weekText }, sessionsByDay),
-            { code: 'coaching_session_mismatch' },
-          );
+          assert.throws(() => formattedCoachingWeek(merged, { dates }, sessionsByDay), {
+            code: 'coaching_session_mismatch',
+          });
           const reversed = structuredClone(formatted);
           reversed.week.days[0]!.sessions.reverse();
-          assert.throws(
-            () => formattedCoachingWeek(reversed, { dates, text: weekText }, sessionsByDay),
-            { code: 'coaching_session_mismatch' },
-          );
+          assert.throws(() => formattedCoachingWeek(reversed, { dates }, sessionsByDay), {
+            code: 'coaching_session_mismatch',
+          });
           return { usage, proposal: formatted };
         },
       };
@@ -579,36 +580,31 @@ Respond only with the weekly plan template proposal that we alter week by week a
         dates = Array.from({ length: 7 }, (_, i) =>
           new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10),
         );
-        const plain: CoachingView = (
-          await post('commands', {
-            kind: 'week',
-            operationId: randomUUID(),
-            revision: revised.revision,
-            start,
-            extras: 'outside',
-          })
-        ).json().draft;
-        assert.equal(plain.week?.text, weekText);
-        assert.deepEqual(plain.week?.dates, dates);
-        assert.equal(calls.length, 4);
-        const format = { kind: 'format', operationId: randomUUID(), revision: plain.revision };
-        const failed: CoachingView = (await post('commands', format)).json().draft;
+        const create = {
+          kind: 'week',
+          structured: true,
+          operationId: randomUUID(),
+          revision: revised.revision,
+          start,
+          extras: 'outside',
+        };
+        const failed: CoachingView = (await post('commands', create)).json().draft;
         assert.equal(failed.receipts.at(-1)?.error, 'incomplete');
-        assert.equal(failed.week?.text, weekText);
+        assert.equal(failed.week, null);
+        assert.equal(failed.proposedPlan, revisedProposal);
         assert.equal(
-          (await post('commands', format)).json().draft.receipts.at(-1).error,
+          (await post('commands', create)).json().draft.receipts.at(-1).error,
           'incomplete',
         );
-        assert.equal(calls.length, 5);
-        formatFails = false;
-        const saved: CoachingView = (
-          await post('commands', {
-            ...format,
-            revision: failed.revision,
-            operationId: randomUUID(),
-          })
-        ).json().draft;
+        assert.equal(calls.length, 4);
+        weekFails = false;
+        const retry = { ...create, revision: failed.revision, operationId: randomUUID() };
+        const saved: CoachingView = (await post('commands', retry)).json().draft;
         assert.ok(saved.savedPlanId, saved.receipts.at(-1)?.error);
+        assert.deepEqual(saved.week, { dates });
+        assert.equal(saved.receipts.at(-1)?.kind, 'week');
+        assert.equal((await post('commands', retry)).json().draft.savedPlanId, saved.savedPlanId);
+        assert.equal(calls.length, 5);
         const loggingHeaders = { ...headers, 'x-fitquest-logging': '2' };
         const targetHeaders = { ...loggingHeaders, 'x-fitquest-targets': '1' };
         const getTraining = (requestHeaders: Record<string, string> = targetHeaders) =>
@@ -738,14 +734,26 @@ Respond only with the weekly plan template proposal that we alter week by week a
           (await post('consent', { ...consent, granted: false })).json().draft.sharing,
           false,
         );
-        assert.equal(calls.length, 6);
+        assert.equal(calls.length, 5);
         const totals = (
           await owner.query(
             "SELECT sum(actual_micro) AS cost, count(*) AS count FROM fitquest.onboarding_attempts WHERE user_id=$1 AND state='settled'",
             [account.userId],
           )
         ).rows[0];
-        assert.deepEqual(totals, { cost: '600', count: '6' });
+        assert.deepEqual(totals, { cost: '500', count: '5' });
+        const legacy = prepareCoaching(provider, revised.messages, 8000, 'format', {
+          dates,
+          text: weekText,
+          sessionsByDay,
+          reports: [goal, correction, equipment],
+        });
+        const legacyResult = await provider.call(legacy.body, new AbortController().signal, 8000);
+        assert.deepEqual(
+          formattedCoachingWeek(legacyResult.proposal, { dates, text: weekText }, sessionsByDay)
+            .week,
+          savedWeek,
+        );
       } finally {
         await app.close();
       }

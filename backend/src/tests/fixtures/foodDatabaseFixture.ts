@@ -8,12 +8,8 @@ import type { OnboardingProvider } from '../../ai/onboardingProvider.js';
 import { foodFixture } from './foodFixture.js';
 import { foodStore } from '../../features/nutrition/foodStore.js';
 import { foodService } from '../../features/nutrition/food.js';
-import {
-  foodTotal,
-  foodAverage,
-  type FoodCommand,
-  type FoodCandidate,
-} from '../../shared/foodContract.js';
+import type { FoodReply } from '../../features/nutrition/foodProvider.js';
+import { foodTotal, foodAverage, type FoodCommand } from '../../shared/foodContract.js';
 export async function verifyFoodDatabase(
   t: TestContext,
   owner: Pool,
@@ -37,7 +33,7 @@ export async function verifyFoodDatabase(
       gender: 'Unspecified',
     });
     let calls = 0;
-    let candidate: FoodCandidate = { intent: 'consumed', question: null, document: foodFixture() };
+    let candidate: FoodReply = { intent: 'consumed', question: null, document: foodFixture() };
     let request: { message: string; context: unknown[] };
     let instructions: string;
     let mode = 'valid';
@@ -89,7 +85,7 @@ export async function verifyFoodDatabase(
       manual,
       calls: () => calls,
       request: () => ({ request, instructions }),
-      set: (c: FoodCandidate) => {
+      set: (c: FoodReply) => {
         candidate = c;
       },
       mode: (m: string) => {
@@ -277,7 +273,7 @@ export async function verifyFoodDatabase(
     'food interpretation clarification and hypothetical candidates never affect totals; duplicates are one dispatch and reviewed save/reopen are free',
     async () => {
       const f = await fresh();
-      f.set({ intent: 'unclear', question: 'How much did you eat?', document: null });
+      f.set({ intent: 'unclear', question: { kind: 'amount', item: 'yogurt' }, document: null });
       const q = f.interpret();
       const results = await Promise.all([
         f.service.command(f.a, q, yes),
@@ -313,7 +309,11 @@ export async function verifyFoodDatabase(
     'food clarification retains consumption and estimates; legacy diary reads and edits preserve fiber and sugar',
     async () => {
       const f = await fresh();
-      f.set({ intent: 'consumed', question: 'How large was the portion?', document: null });
+      f.set({
+        intent: 'consumed',
+        question: { kind: 'amount', item: 'dark chocolate' },
+        document: null,
+      });
       const first = { ...f.interpret(), message: 'I ate three squares of dark chocolate.' };
       await f.service.command(f.a, first, yes);
       const estimate = foodFixture();
@@ -348,7 +348,7 @@ export async function verifyFoodDatabase(
             message: first.message,
             candidate: {
               intent: 'consumed',
-              question: 'How large was the portion?',
+              question: 'How much dark chocolate should I include?',
               document: null,
             },
           },

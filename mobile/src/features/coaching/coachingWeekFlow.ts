@@ -36,11 +36,12 @@ export async function openCoachingWeek(
 ) {
   if (!actions.active() || (!draft.sharing && !draft.savedPlanId)) return;
   let saved = draft;
-  let newlyFormatted = false;
+  let newlyCreated = false;
   if (!saved.week) {
     if (!start || !saved.starts.includes(start) || !hasCoachingProposal(saved)) return;
     const command: CoachingCommand = {
       kind: 'week',
+      structured: true,
       start,
       ...(extras ? { extras } : {}),
       operationId: actions.operationId(),
@@ -49,11 +50,13 @@ export async function openCoachingWeek(
     const next = await actions.submit(command);
     if (!actions.active() || !completed(next, command) || next.week?.dates[0] !== start) return;
     saved = next;
+    newlyCreated = !!saved.savedPlanId;
   }
   const week = saved.week;
-  if (!week || week.dates.length !== 7 || !week.text.trim()) return;
+  if (!week || week.dates.length !== 7) return;
   if (!saved.savedPlanId) {
-    if (!actions.active()) return;
+    // Only a previously saved prose draft can require formatting.
+    if (!draft.week || !week.text?.trim() || !actions.active()) return;
     const command: CoachingCommand = {
       kind: 'format',
       operationId: actions.operationId(),
@@ -69,14 +72,16 @@ export async function openCoachingWeek(
     )
       return;
     saved = next;
-    newlyFormatted = true;
+    newlyCreated = true;
   }
 
   const planId = saved.savedPlanId;
   if (
     !actions.active() ||
     !planId ||
-    !saved.receipts.some((r) => r.kind === 'format' && r.status === 'completed')
+    !saved.receipts.some(
+      (r) => (r.kind === 'format' || r.kind === 'week') && r.status === 'completed',
+    )
   )
     return;
   let state = await actions.training('');
@@ -98,7 +103,7 @@ export async function openCoachingWeek(
     throw Error('Saved coaching week unavailable');
   // Reopening a previously saved week only reads its current state.
   if (
-    newlyFormatted &&
+    newlyCreated &&
     plan.reviewState === 'draft' &&
     plan.planRevision === 1 &&
     plan.summaryRevision === 1 &&

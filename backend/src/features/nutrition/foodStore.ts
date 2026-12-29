@@ -314,7 +314,7 @@ export function foodStore(pool: Pool, clock = () => new Date()) {
                 attempt,
                 provider.purpose ?? 'app',
                 provider.model,
-                recipe ? 'recipe-estimate-v1' : 'food-v1',
+                recipe ? 'recipe-estimate-v1' : 'food-v2',
               ],
             );
             error = (await reserveAI(c, attempt, prepared.reserveMicro, provider.capMicro)) ?? '';

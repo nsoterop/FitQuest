@@ -167,10 +167,10 @@ test('bounded food candidates retain hypothetical intent, question and unknown p
   assert.equal(checkFood(result.proposal, input.timeZone).intent, 'planned');
   assert.equal(
     checkFood(
-      { intent: 'unclear', question: 'How much did you eat?', document: null },
+      { intent: 'unclear', question: { kind: 'amount', item: 'rice' }, document: null },
       input.timeZone,
-    ).document,
-    null,
+    ).question,
+    'How much rice should I include?',
   );
   assert.throws(() =>
     checkFood(
@@ -178,6 +178,56 @@ test('bounded food candidates retain hypothetical intent, question and unknown p
       input.timeZone,
     ),
   );
+});
+test('a branded serving can go straight to review regardless of intent, and questions are limited to food details', () => {
+  const timeZone = 'America/New_York';
+  const document = foodFixture();
+  document.items[0]!.name = 'Example Brand granola';
+  document.items[0]!.portion = '1 serving';
+  document.items[0]!.unit = 'serving';
+  document.items[0]!.nutrients.calories = { value: 150, source: 'estimated' };
+  document.assumptions = ['Assumed a typical 35 g serving of granola.'];
+  const input = {
+    message: 'One serving of Example Brand granola',
+    date: document.date,
+    timeZone,
+    context: [],
+  };
+  const provider = {
+    mode: 'test' as const,
+    model: 'synthetic',
+    capMicro: 7000000,
+    cost: () => 1,
+    prepare: () => {
+      throw Error('Unexpected intake');
+    },
+    call: async () => {
+      throw Error('Unexpected dispatch');
+    },
+  };
+  const { body } = prepareFood(provider, input);
+  const wire = JSON.parse(body);
+  assert.deepEqual(JSON.parse(wire.input), input);
+  assert.match(wire.instructions, /Never ask whether they ate it or plan to eat it/);
+  assert.match(wire.instructions, /Never ask the user to define a serving/);
+  assert.match(wire.instructions, /mark inferred nutrients estimated/);
+  assert.equal(wire.tools, undefined);
+  for (const intent of ['consumed', 'planned', 'unclear']) {
+    const reply = { intent, question: null, document };
+    assert.deepEqual(checkFood(reply, timeZone), reply);
+    assert.deepEqual(
+      checkFood({ ...reply, question: { kind: 'amount', item: 'granola' } }, timeZone),
+      reply,
+    );
+  }
+  for (const question of [
+    'Did you eat it or are you planning to?',
+    { kind: 'intent', item: 'granola' },
+    { kind: 'serving_size', item: 'granola' },
+  ])
+    assert.throws(() => checkFood({ intent: 'unclear', question, document: null }, timeZone), {
+      code: 'invalid_food',
+    });
 });
 test('food commands reject injected identity, arbitrary writes, missing explicit consumption and invalid nutrient provenance', () => {
   const cmd = {

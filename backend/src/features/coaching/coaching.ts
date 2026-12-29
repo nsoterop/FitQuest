@@ -19,6 +19,8 @@ import { catalog } from '../planning/activityCatalog.js';
 import { checkTimeZone, planningDates } from '../planning/trainingSummary.js';
 import {
   coachingGoalPrompt,
+  coachingFormatName,
+  coachingWeekName,
   coachingProfilePromptVersion,
   coachingReply,
   coachingReplyName,
@@ -195,11 +197,18 @@ export function coachingService(
     };
   }
 
-  async function materialize(client: PoolClient, account: Account, draft: Draft, value: unknown) {
-    if (!draft.week || !latest(draft)) throw new OnboardingError(409, 'coaching_week_required');
+  async function materialize(
+    client: PoolClient,
+    account: Account,
+    draft: Draft,
+    value: unknown,
+    source: NonNullable<Draft['week']>,
+    extras?: string,
+  ) {
+    if (!latest(draft)) throw new OnboardingError(409, 'coaching_week_required');
     const { facts, week } = formattedCoachingWeek(
       value,
-      draft.week,
+      source,
       coachingTemplateSessions(draft.messages.at(-1)),
     );
     await fresh(client, account);
@@ -213,7 +222,7 @@ export function coachingService(
         JSON.stringify(facts),
         draft.zone,
         draft.id,
-        JSON.stringify({ plan: latest(draft), workoutExtras: draft.weekExtras }),
+        JSON.stringify({ plan: latest(draft), workoutExtras: extras }),
       ],
     );
     await client.query(
@@ -225,12 +234,14 @@ export function coachingService(
         id,
         JSON.stringify(facts),
         draft.zone,
-        JSON.stringify(draft.week.dates),
+        JSON.stringify(source.dates),
         catalog.version,
         documentPlanVersion,
         JSON.stringify(week),
       ],
     );
+    draft.week = source;
+    draft.weekExtras = extras;
     draft.savedPlanId = id;
   }
 
@@ -329,32 +340,23 @@ export function coachingService(
           dates = Array.from({ length: 7 }, (_, index) =>
             new Date(Date.parse(command.start) + index * dayMs).toISOString().slice(0, 10),
           );
-          transcript.push({
-            role: 'user',
-            content:
-              `Turn this weekly template into detailed workouts for the first week, Monday ${dates[0]} through Sunday ${dates[6]}. Keep its training days, sessions, order and rest days. Use the constraints and preferences from our conversation.` +
-              (sessionsByDay
-                ? `\nUse the following session list in Monday–Sunday order. Write one separate workout with its own heading and exercises for each name, even on the same day. Keep the exact names and order. Empty lists are rest days. Never combine sessions.\n${JSON.stringify(sessionsByDay)}`
-                : '') +
-              (command.extras
-                ? ` ${workoutExtras[command.extras]} Keep any more specific requests from our conversation.`
-                : ''),
-          });
+          if (!command.structured)
+            transcript.push({
+              role: 'user',
+              content:
+                `Turn this weekly template into detailed workouts for the first week, Monday ${dates[0]} through Sunday ${dates[6]}. Keep its training days, sessions, order and rest days. Use the constraints and preferences from our conversation.` +
+                (sessionsByDay
+                  ? `\nUse the following session list in Monday–Sunday order. Write one separate workout with its own heading and exercises for each name, even on the same day. Keep the exact names and order. Empty lists are rest days. Never combine sessions.\n${JSON.stringify(sessionsByDay)}`
+                  : '') +
+                (command.extras
+                  ? ` ${workoutExtras[command.extras]} Keep any more specific requests from our conversation.`
+                  : ''),
+            });
         }
-        if (command.kind === 'format' && !draft.week)
+        if (command.kind === 'format' && !draft.week?.text)
           throw new OnboardingError(409, 'coaching_week_required');
-        const format =
-          command.kind === 'format' && draft.week
-            ? {
-                ...draft.week,
-                sessionsByDay,
-                workoutExtras: draft.weekExtras,
-                reports: draft.messages
-                  .filter((message) => message.role === 'user')
-                  .map((message) => message.content),
-              }
-            : undefined;
-        const tokens = tokenLimits[command.kind];
+        const structured = command.kind === 'week' && command.structured;
+        const tokens = structured ? tokenLimits.format : tokenLimits[command.kind];
         const remainingQuestions = Math.max(
           0,
           coachingQuestionLimit -
@@ -364,8 +366,10 @@ export function coachingService(
             ).length,
         );
         let firstCoachingPrompt: string | undefined;
+        let profile:
+          { heightInches: number; age: number; weightLb: number; gender: string } | undefined;
         if (
-          command.kind === 'send' &&
+          (command.kind === 'send' || structured) &&
           draft.profileSharing === true &&
           transcript[0]?.role === 'user'
         ) {
@@ -380,23 +384,46 @@ export function coachingService(
              FROM fitquest.profiles WHERE user_id=$1`,
             [account.userId],
           );
-          const profile = rows[0];
+          profile = rows[0];
           if (!profile) throw new OnboardingError(403, 'adults_only');
-          firstCoachingPrompt = coachingGoalPrompt(profile, transcript[0].content);
+          if (command.kind === 'send')
+            firstCoachingPrompt = coachingGoalPrompt(profile, transcript[0].content);
         }
+        const reports = draft.messages
+          .filter((message) => message.role === 'user')
+          .map((message) => message.content);
+        const weekSource = structured
+          ? {
+              dates: dates!,
+              plan: latest(draft)!,
+              profile,
+              sessionsByDay,
+              workoutExtras: command.extras ? workoutExtras[command.extras] : undefined,
+              reports,
+            }
+          : command.kind === 'format' && draft.week?.text
+            ? {
+                dates: draft.week.dates,
+                text: draft.week.text,
+                sessionsByDay,
+                workoutExtras: draft.weekExtras,
+                reports,
+              }
+            : undefined;
         const request = prepareCoaching(
           provider,
           transcript,
           tokens,
           command.kind,
-          format,
+          weekSource,
           remainingQuestions,
           firstCoachingPrompt,
         );
         const attempt = randomUUID();
-        const schemaVersion =
-          command.kind === 'format'
-            ? 'coaching_week_v1'
+        const schemaVersion = structured
+          ? coachingWeekName
+          : command.kind === 'format'
+            ? coachingFormatName
             : command.kind === 'send'
               ? coachingReplyName
               : 'coaching_plain_v1';
@@ -512,7 +539,14 @@ export function coachingService(
             try {
               await fresh(client, account);
               if (command.kind === 'format')
-                await materialize(client, account, draft, result?.proposal);
+                await materialize(
+                  client,
+                  account,
+                  draft,
+                  result?.proposal,
+                  draft.week!,
+                  draft.weekExtras,
+                );
               else if (command.kind === 'send') {
                 const reply = coachingReply(result?.proposal, work.remainingQuestions);
                 draft.messages = [
@@ -530,6 +564,15 @@ export function coachingService(
                 draft.latestIsPlan = reply.kind === 'proposal';
                 draft.structuredReply = true;
                 draft.week = null;
+              } else if (command.structured) {
+                await materialize(
+                  client,
+                  account,
+                  draft,
+                  result?.proposal,
+                  { dates: work.dates! },
+                  command.extras ? workoutExtras[command.extras] : undefined,
+                );
               } else {
                 const text = result?.rawText;
                 if (!text?.trim() || Buffer.byteLength(text) > 24000)

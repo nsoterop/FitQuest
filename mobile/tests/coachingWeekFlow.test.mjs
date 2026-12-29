@@ -34,8 +34,8 @@ const original = {
   completeReady: true,
   jobs: [],
 };
-function fixture() {
-  let draft = structuredClone(proposed),
+function fixture(legacy = false) {
+  let draft = structuredClone(legacy ? { ...proposed, week } : proposed),
     plan = { ...original },
     calls = [];
   let active = true,
@@ -49,8 +49,8 @@ function fixture() {
       draft = {
         ...draft,
         revision: command.revision + 2,
-        week,
-        savedPlanId: command.kind === 'format' ? plan.id : null,
+        week: legacy ? week : { dates },
+        savedPlanId: plan.id,
         receipts: [
           ...draft.receipts,
           { id: command.operationId, kind: command.kind, status: 'completed' },
@@ -85,31 +85,34 @@ function fixture() {
   };
 }
 
-test('one action creates and formats a week, accepts its exact initial revision for free and opens it', async () => {
+test('one request creates a structured week and accepts its exact initial revision for free', async () => {
   const f = fixture();
   const result = await f.run();
-  assert.deepEqual(f.stages(), ['week', 'format', '', '/accept']);
+  assert.deepEqual(f.stages(), ['week', '', '/accept']);
   assert.equal(result.planId, original.id);
   assert.equal(result.state.plans[0].reviewState, 'accepted');
   await f.run();
-  assert.deepEqual(f.stages(), ['week', 'format', '', '/accept', '']);
+  assert.deepEqual(f.stages(), ['week', '', '/accept', '']);
+});
+
+test('pre-existing text drafts resume from formatting without regenerating the workouts', async () => {
+  const f = fixture(true);
+  const result = await f.run();
+  assert.equal(result.state.plans[0].reviewState, 'accepted');
+  assert.deepEqual(f.stages(), ['format', '', '/accept']);
 });
 
 test('resume after any lost reply uses only missing work and never restarts a metered step', async () => {
   for (const stage of ['week', 'format', 'accept']) {
-    const f = fixture();
+    const f = fixture(stage === 'format');
     f.drop(stage);
     await assert.rejects(f.run(), /Lost response/);
     const before = [...f.stages()];
     assert.equal(before.at(-1), stage === 'accept' ? '/accept' : stage);
     f.drop(null);
     const resumed = await f.run();
-    assert.equal(resumed.state.plans[0].reviewState, stage === 'format' ? 'draft' : 'accepted');
-    for (const once of ['week', 'format', '/accept'])
-      assert.equal(
-        f.stages().filter((step) => step === once).length,
-        stage === 'format' && once === '/accept' ? 0 : 1,
-      );
+    assert.equal(resumed.state.plans[0].reviewState, stage === 'accept' ? 'accepted' : 'draft');
+    assert.deepEqual(f.stages(), [...before, '']);
   }
 });
 
@@ -158,11 +161,11 @@ test('opening any saved draft or an accepted week reads it without submitting ac
     { jobs: [{ status: 'pending' }] },
   ]) {
     const f = fixture();
-    f.drop('format');
+    f.drop('week');
     await assert.rejects(f.run(), /Lost response/);
     f.drop(null);
     f.plan(patch);
     assert.equal((await f.run()).planId, original.id);
-    assert.deepEqual(f.stages(), ['week', 'format', '']);
+    assert.deepEqual(f.stages(), ['week', '']);
   }
 });

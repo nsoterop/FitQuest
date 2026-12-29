@@ -125,13 +125,10 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
       } else if (command.kind === 'week') {
         assert.equal(command.start, '2026-10-05');
         assert.equal(command.extras, 'within');
-        draft.week = {
-          dates: plan.dates,
-          text: 'Monday easy run. Tuesday strength.',
-        };
-      } else if (command.kind === 'format') {
+        assert.equal(command.structured, true);
+        draft.week = { dates: plan.dates };
         draft.savedPlanId = plan.id;
-      }
+      } else assert.fail('Unexpected additional AI request');
       draft.revision += 2;
       draft.receipts.push({
         id: command.operationId,
@@ -231,7 +228,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
       .filter((node) => node.props.accessibilityLabel === 'Create week').length,
     1,
   );
-  assert.match(text(screen), /Uses two metered OpenAI requests/);
+  assert.match(text(screen), /Uses one metered OpenAI request/);
   for (const heading of ['Weekly template', 'Day', 'Training', 'Why this fits'])
     assert.ok(thread.includes(heading));
   for (const [day, workout] of schedule) {
@@ -257,7 +254,7 @@ test('after profile setup, one consent-and-send and one Create week reach a trac
     press(screen, 'Create week');
     await flush();
   });
-  assert.deepEqual(writes, ['consent', 'send', 'send', 'week', 'format', 'accept']);
+  assert.deepEqual(writes, ['consent', 'send', 'send', 'week', 'accept']);
   assert.equal(plan.reviewState, 'accepted');
   const card = input(screen, 'Session 1 on 2026-10-05');
   const session = document.days[0].sessions[0];
