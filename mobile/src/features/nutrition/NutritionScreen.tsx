@@ -4,6 +4,7 @@ import type { AcceptedNutrition } from '../../../../backend/src/shared/documentP
 import { FoodLibraryScreen } from './FoodLibraryScreen';
 import { MealCategory } from './MealCategory';
 import { SavedMealPicker } from './SavedMealPicker';
+import { refreshAfterMs, useMealLibrary } from './useMealLibrary';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, Text, View } from 'react-native';
 import { Action, Page, Notice, ui, colors, type MainTab } from '../../components/Design';
@@ -63,7 +64,9 @@ type Props = {
 export function NutritionScreen(props: Props) {
   return <AccountNutritionScreen key={props.userId} {...props} />;
 }
-const refreshAfterMs = 30_000;
+const diaryPath = (date: string, zone: string, trends: boolean) =>
+  `?date=${date}&timeZone=${encodeURIComponent(zone)}${trends ? '&window=rolling' : ''}`;
+
 function AccountNutritionScreen({
   userId,
   accessToken,
@@ -77,10 +80,22 @@ function AccountNutritionScreen({
   const [library, setLibrary] = useState(false),
     [picking, setPicking] = useState(false),
     [librarySource, setLibrarySource] = useState<FoodEntry | null>(null);
+  const meals = useMealLibrary(active && (library || picking), accessToken, onSessionEnded);
+  const diaryChanged = useRef(false);
+  function markDiaryChanged() {
+    diaryChanged.current = true;
+  }
+  function closeMealList() {
+    if (diaryChanged.current) {
+      diaryChanged.current = false;
+      setDiaries(new Map());
+      setReload((n) => n + 1);
+    }
+  }
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [date, setDate] = useState(foodToday(zone)),
     [editingDate, setEditingDate] = useState(false),
-    [state, setState] = useState<FoodState | null>(null),
+    [diaries, setDiaries] = useState(new Map<string, { state: FoodState; readAt: number }>()),
     [view, setView] = useState<'diary' | 'trends' | 'compose' | 'manual' | 'review' | 'detail'>(
       'diary',
     ),
@@ -95,17 +110,18 @@ function AccountNutritionScreen({
     refreshDue = useRef(false),
     dateRef = useRef(date),
     zoneRef = useRef(zone),
-    diaryScope = useRef({ date, zone }),
+    diaryLoading = useRef<string | null>(null),
     trendsRef = useRef(false),
-    diaryReadAt = useRef(0),
     targetReadAt = useRef(0),
     targetPending = useRef<AbortController | null>(null),
-    diaryLoading = useRef(false),
     targetScope = useRef(`${date}:${targetVersion}`),
     visited = useRef(false);
   dateRef.current = date;
   zoneRef.current = zone;
   trendsRef.current = view === 'trends';
+  const scope = diaryPath(date, zone, view === 'trends');
+  const snapshot = diaries.get(scope);
+  const state = snapshot?.state ?? null;
   function selectDate(d: string) {
     followToday.current = d === foodToday(zoneRef.current);
     dateRef.current = d;
@@ -174,15 +190,17 @@ function AccountNutritionScreen({
       setNow(Date.now());
       if (foreground) {
         setTargetRefresh((n) => n + 1);
-        if (pending.current) refreshDue.current = true;
-        else setReload((n) => n + 1);
+        setDiaries(
+          (saved) => new Map([...saved].map(([key, value]) => [key, { ...value, readAt: 0 }])),
+        );
+        if (!diaryLoading.current) setReload((n) => n + 1);
       }
     };
     refresh();
     if (visited.current) {
       if (!targetPending.current && Date.now() - targetReadAt.current >= refreshAfterMs)
         setTargetRefresh((n) => n + 1);
-      if (Date.now() - diaryReadAt.current >= refreshAfterMs) {
+      if (!snapshot || Date.now() - snapshot.readAt >= refreshAfterMs) {
         if (pending.current) {
           if (!diaryLoading.current) refreshDue.current = true;
         } else setReload((n) => n + 1);
@@ -214,22 +232,12 @@ function AccountNutritionScreen({
     if (ready && !draftError && !restoreFailed) void persist(draft).catch(() => {});
   }, [draft, ready, draftError, restoreFailed]);
   useEffect(() => {
-    if (ready) {
-      if (diaryScope.current.date !== date || diaryScope.current.zone !== zone) {
-        diaryScope.current = { date, zone };
-        setState(null);
-      }
-      if (pending.current) refreshDue.current = true;
-      else void load();
-    }
-  }, [date, zone, ready, reload]);
-  useEffect(() => {
-    if (ready && ['diary', 'trends'].includes(view)) {
-      if (view === 'trends') setState(null);
-      if (pending.current) refreshDue.current = true;
-      else void load();
-    }
-  }, [view]);
+    if (!ready || restoreFailed || !['diary', 'trends'].includes(view)) return;
+    if (snapshot && Date.now() - snapshot.readAt < refreshAfterMs && !draftRef.current.pending)
+      return;
+    if (!pending.current) void load();
+    else if (diaryLoading.current !== scope) refreshDue.current = true;
+  }, [scope, view, ready, restoreFailed, reload]);
   async function run(
     fn: (
       request: <T extends FoodState | FoodOperation>(path: string, body?: unknown) => Promise<T>,
@@ -286,6 +294,7 @@ function AccountNutritionScreen({
       clearTimeout(timeout);
       if (pending.current === c) {
         pending.current = null;
+        diaryLoading.current = null;
         if (live.current) setBusy(false);
         if (live.current && refreshDue.current) {
           refreshDue.current = false;
@@ -294,39 +303,40 @@ function AccountNutritionScreen({
       }
     }
   }
-  const query = (d = date) => `?date=${d}&timeZone=${encodeURIComponent(zone)}`;
   async function readDiary(
     r: <T extends FoodState | FoodOperation>(path: string, body?: unknown) => Promise<T>,
   ) {
     const d = dateRef.current,
       z = zoneRef.current;
     const trends = trendsRef.current;
-    const path = '?date=' + d + '&timeZone=' + encodeURIComponent(z);
+    const path = diaryPath(d, z, trends);
+    diaryLoading.current = path;
     let result;
     try {
-      result = await r<FoodState>(trends ? path + '&window=rolling' : path);
+      result = await r<FoodState>(path);
     } catch (error) {
       // Older APIs reject the new query parameter. Fall back to their calendar week.
       if (!trends || !(error instanceof FoodError) || error.code !== 'invalid_request') throw error;
-      result = await r<FoodState>(path);
+      result = await r<FoodState>(diaryPath(d, z, false));
     }
     if (d === dateRef.current && z === zoneRef.current && trends === trendsRef.current) {
-      diaryReadAt.current = Date.now();
-      setState(result);
+      const readAt = Date.now();
+      setDiaries((saved) => {
+        const next = new Map(saved);
+        next.delete(path);
+        next.set(path, { state: result, readAt });
+        if (next.size > 4) next.delete(next.keys().next().value!);
+        return next;
+      });
     } else refreshDue.current = true;
   }
   async function load() {
     if (pending.current) return;
-    diaryLoading.current = true;
-    try {
-      await run(async (r) => {
-        await readDiary(r);
-        if (draftRef.current.pending) await readPending(r);
-        else setBlocked(false);
-      });
-    } finally {
-      diaryLoading.current = false;
-    }
+    await run(async (r) => {
+      await readDiary(r);
+      if (draftRef.current.pending) await readPending(r);
+      else setBlocked(false);
+    });
   }
   async function receipt(
     result: FoodOperation,
@@ -356,11 +366,15 @@ function AccountNutritionScreen({
         setView(saved.document ? 'review' : 'compose');
         return;
       }
+      const suggested = result.candidate.document;
+      const mealCategory =
+        saved.mealCategory ?? (saved.editingId ? saved.document?.meal : undefined);
       const next = {
         ...saved,
         pending: null,
         candidate: result,
-        document: result.candidate?.document ?? null,
+        mealCategory,
+        document: suggested && mealCategory ? { ...suggested, meal: mealCategory } : suggested,
         message: '',
       };
       await persist(next);
@@ -369,6 +383,7 @@ function AccountNutritionScreen({
       setBlocked(false);
       return;
     }
+    setDiaries(new Map());
     const next = freshFoodDraft(saved.date, saved.timeZone);
     await persist(next);
     change(next);
@@ -412,8 +427,10 @@ function AccountNutritionScreen({
           return;
         }
         if (e instanceof FoodError && !['unavailable', 'auth_unavailable'].includes(e.code)) {
-          if (e.code === 'food_changed')
-            setState(await r<FoodState>(query(next.document?.date ?? next.date)));
+          if (e.code === 'food_changed') {
+            setDiaries(new Map());
+            await readDiary(r);
+          }
           change({ ...next, pending: null });
           setBlocked(false);
         }
@@ -446,7 +463,11 @@ function AccountNutritionScreen({
   const entries = state?.entries.filter((e) => !e.deletedAt && e.document.date === date) ?? [];
   const diaryTotals = entries.map((e) => e.document);
   const foodDraftPresent =
-    !!draft.message || !!draft.document || !!draft.candidate || !!draft.pending;
+    !!draft.message ||
+    !!draft.document ||
+    !!draft.candidate ||
+    !!draft.pending ||
+    !!draft.mealCategory;
   function startMeal() {
     if (!foodDraftPresent) change(freshFoodDraft(date, zone));
     setView(draft.document ? 'review' : 'compose');
@@ -461,6 +482,7 @@ function AccountNutritionScreen({
     change({
       ...freshFoodDraft(e.document.date, e.document.timeZone),
       document: structuredClone(e.document),
+      mealCategory: e.document.meal,
       editingId: e.id,
       editingRevision: e.revision,
     });
@@ -478,6 +500,11 @@ function AccountNutritionScreen({
     );
   }
   const doc = draft.document;
+  const mealCategory = draft.mealCategory ?? doc?.meal ?? 'Other';
+  function selectMeal(meal: string) {
+    if (busy || blocked || draft.pending) return;
+    change({ ...draft, mealCategory: meal, document: doc ? { ...doc, meal } : null });
+  }
   const latest = draft.editingId
     ? state?.entries.find((e) => e.id === draft.editingId && !e.deletedAt)
     : undefined;
@@ -501,12 +528,18 @@ function AccountNutritionScreen({
       <SavedMealPicker
         userId={userId}
         accessToken={accessToken}
+        library={meals}
+        onDiaryChanged={markDiaryChanged}
         onSessionEnded={onSessionEnded}
         date={date}
         timeZone={zone}
-        onBack={() => setPicking(false)}
+        onBack={() => {
+          setPicking(false);
+          closeMealList();
+        }}
         onAdded={(loggedDate) => {
           setPicking(false);
+          closeMealList();
           selectDate(loggedDate);
           setView('diary');
           setNotice('Added to your food diary.');
@@ -750,6 +783,12 @@ function AccountNutritionScreen({
                 {foodDraftPresent ? 'Saved food draft' : 'Consumed date'} · {draft.date} ·{' '}
                 {draft.timeZone}
               </Text>
+              <MealCategory
+                value={mealCategory}
+                disabled={busy || blocked || !!draft.pending}
+                onChange={selectMeal}
+                confirmCurrent
+              />
               {draft.candidate?.candidate?.question && (
                 <Notice title="A quick clarification">{draft.candidate.candidate.question}</Notice>
               )}
@@ -814,7 +853,7 @@ function AccountNutritionScreen({
                     ...draft,
                     document: doc ?? {
                       name: '',
-                      meal: 'Other',
+                      meal: mealCategory,
                       date: draft.date,
                       time: null,
                       timeZone: draft.timeZone,
@@ -886,8 +925,9 @@ function AccountNutritionScreen({
               {field('Meal name', doc.name, (v) => updateDoc({ ...doc, name: v }))}
               <MealCategory
                 value={doc.meal}
-                disabled={busy || blocked}
-                onChange={(meal) => updateDoc({ ...doc, meal })}
+                disabled={busy || blocked || !!draft.pending}
+                onChange={selectMeal}
+                confirmCurrent
               />
               {field('Consumed date (YYYY-MM-DD)', doc.date, (v) => updateDoc({ ...doc, date: v }))}
               {field('Time eaten (HH:MM, optional)', doc.time ?? '', (v) =>
@@ -984,6 +1024,7 @@ function AccountNutritionScreen({
                     change({
                       ...freshFoodDraft(entry.document.date, entry.document.timeZone),
                       document: structuredClone(entry.document),
+                      mealCategory: entry.document.meal,
                       editingId: entry.id,
                       editingRevision: entry.revision,
                     });
@@ -1048,6 +1089,8 @@ function AccountNutritionScreen({
         <FoodLibraryScreen
           userId={userId}
           accessToken={accessToken}
+          library={meals}
+          onDiaryChanged={markDiaryChanged}
           onSessionEnded={onSessionEnded}
           onAccount={onAccount}
           onTab={onTab}
@@ -1057,7 +1100,7 @@ function AccountNutritionScreen({
           onBack={() => {
             setLibrary(false);
             setLibrarySource(null);
-            void load();
+            closeMealList();
           }}
         />
       )}

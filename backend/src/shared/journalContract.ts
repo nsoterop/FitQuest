@@ -50,6 +50,7 @@ export type JournalDocument = {
   outcome: 'in_progress' | 'completed' | 'partial' | 'skipped' | 'finished';
   results: JournalResult[];
   notes: string;
+  effort?: number | null;
   run?: RunSummary | null;
 };
 export type JournalSnapshot = {
@@ -184,6 +185,8 @@ const numeric = (v: unknown) =>
 export const validRunDistance = (v: unknown): v is number =>
   typeof v === 'number' && v >= 0.000001 && v <= 1000000;
 export const validRunElapsed = (v: unknown): v is number => integer(v) && Number(v) > 0;
+export const validJournalEffort = (v: unknown): v is number | null =>
+  v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10);
 export function averageRunPace(run: RunSummary): number | null {
   return validRunDistance(run.distance) && validRunElapsed(run.elapsedSeconds)
     ? Math.round(run.elapsedSeconds / run.distance)
@@ -237,6 +240,7 @@ function validPerformedAt(value: unknown, date: string, zone: string) {
 export function validJournalDocument(v: unknown): v is JournalDocument {
   const d = v as JournalDocument;
   const hasRun = !!d && Object.hasOwn(d, 'run');
+  const hasEffort = !!d && Object.hasOwn(d, 'effort');
   if (
     !journalKeys(d, [
       'version',
@@ -246,10 +250,12 @@ export function validJournalDocument(v: unknown): v is JournalDocument {
       'outcome',
       'results',
       'notes',
+      ...(hasEffort ? ['effort'] : []),
       ...(hasRun ? ['run'] : []),
       ...(d && Object.hasOwn(d, 'performedAt') ? ['performedAt'] : []),
     ]) ||
     ![1, 2].includes(d.version) ||
+    (hasEffort && !validJournalEffort(d.effort)) ||
     (hasRun && (d.version !== 2 || (d.run !== null && !validRunSummary(d.run)))) ||
     !text(d.title, 160) ||
     !foodDate(d.performedDate) ||
@@ -381,6 +387,7 @@ export function validJournal(v: unknown): v is Journal {
 }
 export const journalToday = foodToday;
 export const journalHasWork = (d: JournalDocument) =>
+  d.effort != null ||
   !!d.notes.trim() ||
   (!!d.run && (d.run.distance !== null || d.run.elapsedSeconds !== null)) ||
   d.results.some(

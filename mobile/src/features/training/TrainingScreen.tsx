@@ -68,6 +68,7 @@ type TrainingProps = {
   onClarify?: (request: RecoveryRequest) => void;
   generateOnOpen?: boolean;
   refreshVersion?: number;
+  journalRefresh?: number;
 };
 export function TrainingScreen(props: TrainingProps) {
   return <AccountTrainingScreen key={props.userId} {...props} />;
@@ -84,6 +85,7 @@ function AccountTrainingScreen({
   onClarify,
   generateOnOpen = false,
   refreshVersion = 0,
+  journalRefresh = 0,
 }: TrainingProps) {
   const [state, setState] = useState<TrainingState | null>(initialState ?? null),
     [busy, setBusy] = useState(false),
@@ -112,6 +114,9 @@ function AccountTrainingScreen({
   const [exerciseIndex, setExerciseIndex] = useState<number>();
   const [nutritionOpened, setNutritionOpened] = useState(initialTab === 'nutrition');
   const [progressHistory, setProgressHistory] = useState<WorkoutProgress | null>(null);
+  useEffect(() => {
+    setProgressHistory(null);
+  }, [journalRefresh]);
   const [progressPreferences, setProgressPreferences] = useState<ProgressPreferences | null>(null);
   const [weightList, setWeightList] = useState<WeightList | null>(null);
   const [completionRefresh, setCompletionRefresh] = useState(0);
@@ -846,9 +851,10 @@ function AccountTrainingScreen({
     </View>
   );
   if (!state && !error) return <LoadingProgress onAccount={onAccount} />;
-  if (journalOpen && workout && workoutPlan)
-    return (
+  const journal =
+    journalOpen && workout && workoutPlan ? (
       <JournalScreen
+        onWorkoutChanged={() => setProgressHistory(null)}
         initialExercise={exerciseIndex}
         userId={userId}
         accessToken={accessToken}
@@ -865,141 +871,145 @@ function AccountTrainingScreen({
         }}
         repeat={journalOpen === 'repeat'}
       />
-    );
-  return (
-    <View style={{ flex: 1 }}>
-      <View
-        style={{ flex: 1, display: tab === 'nutrition' || tab === 'progress' ? 'none' : 'flex' }}
-        accessibilityElementsHidden={tab === 'nutrition' || tab === 'progress'}
-        importantForAccessibility={
-          tab === 'nutrition' || tab === 'progress' ? 'no-hide-descendants' : 'auto'
+    ) : null;
+  const nutritionActive = tab === 'nutrition' && !journal;
+  const trainingPage = (
+    <View
+      style={{ flex: 1, display: tab === 'nutrition' || tab === 'progress' ? 'none' : 'flex' }}
+      accessibilityElementsHidden={tab === 'nutrition' || tab === 'progress'}
+      importantForAccessibility={
+        tab === 'nutrition' || tab === 'progress' ? 'no-hide-descendants' : 'auto'
+      }
+    >
+      <Page
+        onAccount={workout ? undefined : onAccount}
+        onBack={workout ? () => setWorkout(null) : undefined}
+        backLabel={tab === 'week' ? 'Back to week' : 'Back to day'}
+        scrollKey={
+          workout
+            ? `${workout.date}:${workout.index}`
+            : `${tab}:${error ? (blocked ? 'blocked' : 'error') : 'ready'}`
+        }
+        footer={
+          workout && workoutPlan?.reviewState === 'accepted' ? (
+            <View style={ui.actions}>
+              <WorkoutJournalAction
+                userId={userId}
+                accessToken={accessToken}
+                source={{
+                  planId: workoutPlan.id,
+                  revision: workoutPlan.planRevision!,
+                  date: workout.date,
+                  sessionIndex: workout.index,
+                }}
+                onOpen={() => setJournalOpen('resume')}
+              />
+            </View>
+          ) : onboarded ? (
+            <Tabs nutrition value={tab} onChange={setTab} />
+          ) : undefined
         }
       >
-        <Page
-          onAccount={workout ? undefined : onAccount}
-          onBack={workout ? () => setWorkout(null) : undefined}
-          backLabel={tab === 'week' ? 'Back to week' : 'Back to day'}
-          scrollKey={
-            workout
-              ? `${workout.date}:${workout.index}`
-              : `${tab}:${error ? (blocked ? 'blocked' : 'error') : 'ready'}`
-          }
-          footer={
-            workout && workoutPlan?.reviewState === 'accepted' ? (
-              <View style={ui.actions}>
-                <WorkoutJournalAction
-                  userId={userId}
-                  accessToken={accessToken}
-                  source={{
-                    planId: workoutPlan.id,
-                    revision: workoutPlan.planRevision!,
-                    date: workout.date,
-                    sessionIndex: workout.index,
-                  }}
-                  onOpen={() => setJournalOpen('resume')}
-                />
-              </View>
-            ) : onboarded ? (
-              <Tabs nutrition value={tab} onChange={setTab} />
-            ) : undefined
-          }
-        >
-          {!!error && (
-            <Notice title={blocked ? 'Check saved progress' : undefined} error>
-              {error}
+        {!!error && (
+          <Notice title={blocked ? 'Check saved progress' : undefined} error>
+            {error}
+          </Notice>
+        )}
+        {leaving && (
+          <Notice title="Keep your changes?">
+            <Text>Leaving this screen discards unsubmitted plan feedback.</Text>
+          </Notice>
+        )}
+        {leaving && (
+          <>
+            {button('Keep editing', () => setLeaving(false), true)}
+            {button('Discard changes and leave', onClose, true)}
+          </>
+        )}
+        {completion.loading && <Text style={ui.copy}>Checking workout completion…</Text>}
+        {completion.error && (
+          <>
+            <Notice title="Workout completion unavailable">
+              Could not check saved completion. Your workouts are still available.
             </Notice>
-          )}
-          {leaving && (
-            <Notice title="Keep your changes?">
-              <Text>Leaving this screen discards unsubmitted plan feedback.</Text>
-            </Notice>
-          )}
-          {leaving && (
-            <>
-              {button('Keep editing', () => setLeaving(false), true)}
-              {button('Discard changes and leave', onClose, true)}
-            </>
-          )}
-          {completion.loading && <Text style={ui.copy}>Checking workout completion…</Text>}
-          {completion.error && (
-            <>
-              <Notice title="Workout completion unavailable">
-                Could not check saved completion. Your workouts are still available.
-              </Notice>
-              <Action
-                label="Retry workout completion"
-                secondary
-                onPress={() => setCompletionRefresh((n) => n + 1)}
-              />
-            </>
-          )}
-          {workout && workoutPlan?.reviewState === 'accepted' ? (
-            <>
-              <DocumentWorkout
-                plan={workoutPlan}
-                selection={workout}
-                completed={completion.completed}
-              />
-              <Action
-                label="Record another occurrence"
-                secondary
-                onPress={() => setJournalOpen('repeat')}
-              />
-            </>
-          ) : tab === 'today' &&
-            isDocumentVersion(accepted?.schemaVersion) &&
-            accepted.documentOverview ? (
-            <DocumentToday
-              selection={daySelection}
-              onSelect={setDaySelection}
-              plan={accepted}
-              completed={completion.completed}
-              onOpen={(selection) => openWorkout(accepted, selection)}
-              onExercise={(index) => {
-                openWorkout(accepted, daySelection);
-                setExerciseIndex(index);
-                setJournalOpen('resume');
-              }}
+            <Action
+              label="Retry workout completion"
+              secondary
+              onPress={() => setCompletionRefresh((n) => n + 1)}
             />
-          ) : tab === 'today' ? (
-            <>
-              <Text accessibilityRole="header" style={ui.title}>
-                Today.
-              </Text>
-              <Text style={ui.copy}>
-                {!state
-                  ? error
-                    ? 'Saved training hasn’t loaded yet.'
-                    : 'Loading your saved training…'
-                  : state.summary
-                    ? onboarded
-                      ? 'Outside your saved week. No workout is saved for this date.'
-                      : 'Open your saved week to review its current status and sessions.'
-                    : 'Complete onboarding to build your week.'}
-              </Text>
-              {!state?.summary && button('Start onboarding', close, true)}
-            </>
-          ) : (
-            body
+          </>
+        )}
+        {workout && workoutPlan?.reviewState === 'accepted' ? (
+          <>
+            <DocumentWorkout
+              plan={workoutPlan}
+              selection={workout}
+              completed={completion.completed}
+            />
+            <Action
+              label="Record another occurrence"
+              secondary
+              onPress={() => setJournalOpen('repeat')}
+            />
+          </>
+        ) : tab === 'today' &&
+          isDocumentVersion(accepted?.schemaVersion) &&
+          accepted.documentOverview ? (
+          <DocumentToday
+            selection={daySelection}
+            onSelect={setDaySelection}
+            plan={accepted}
+            completed={completion.completed}
+            onOpen={(selection) => openWorkout(accepted, selection)}
+            onExercise={(index) => {
+              openWorkout(accepted, daySelection);
+              setExerciseIndex(index);
+              setJournalOpen('resume');
+            }}
+          />
+        ) : tab === 'today' ? (
+          <>
+            <Text accessibilityRole="header" style={ui.title}>
+              Today.
+            </Text>
+            <Text style={ui.copy}>
+              {!state
+                ? error
+                  ? 'Saved training hasn’t loaded yet.'
+                  : 'Loading your saved training…'
+                : state.summary
+                  ? onboarded
+                    ? 'Outside your saved week. No workout is saved for this date.'
+                    : 'Open your saved week to review its current status and sessions.'
+                  : 'Complete onboarding to build your week.'}
+            </Text>
+            {!state?.summary && button('Start onboarding', close, true)}
+          </>
+        ) : (
+          body
+        )}
+        {!workout &&
+          (blocked || !!error || inFlight || (!state && !busy)) &&
+          button(
+            blocked || inFlight ? 'Check status' : 'Retry loading saved training',
+            () =>
+              void run(async (request) => {
+                const confirmed = await request('', 'GET');
+                await continueGeneration(request, confirmed);
+              }),
+            true,
           )}
-          {!workout &&
-            (blocked || !!error || inFlight || (!state && !busy)) &&
-            button(
-              blocked || inFlight ? 'Check status' : 'Retry loading saved training',
-              () =>
-                void run(async (request) => {
-                  const confirmed = await request('', 'GET');
-                  await continueGeneration(request, confirmed);
-                }),
-              true,
-            )}
-        </Page>
-      </View>
+      </Page>
+    </View>
+  );
+  return (
+    <View style={{ flex: 1 }}>
+      {journal ?? trainingPage}
       {(nutritionOpened || tab === 'nutrition') && onboarded && (
         <View
-          style={{ flex: 1, display: tab === 'nutrition' ? 'flex' : 'none' }}
-          accessibilityElementsHidden={tab !== 'nutrition'}
-          importantForAccessibility={tab === 'nutrition' ? 'auto' : 'no-hide-descendants'}
+          style={{ flex: 1, display: nutritionActive ? 'flex' : 'none' }}
+          accessibilityElementsHidden={!nutritionActive}
+          importantForAccessibility={nutritionActive ? 'auto' : 'no-hide-descendants'}
         >
           <NutritionScreen
             userId={userId}
@@ -1007,7 +1017,7 @@ function AccountTrainingScreen({
             onSessionEnded={onSessionEnded}
             onAccount={onAccount}
             onTab={setTab}
-            active={tab === 'nutrition'}
+            active={nutritionActive}
             targetVersion={`${refreshVersion}:${state?.plans
               .filter((p) => p.reviewState === 'accepted')
               .map((p) => `${p.id}:${p.planRevision}`)
@@ -1017,6 +1027,7 @@ function AccountTrainingScreen({
       )}
       {tab === 'progress' && onboarded && (
         <ProgressScreen
+          journalRefresh={journalRefresh}
           history={progressHistory}
           onHistory={setProgressHistory}
           prefs={progressPreferences}

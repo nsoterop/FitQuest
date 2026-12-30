@@ -167,6 +167,39 @@ test('body weight is blank by default, persists unsaved decimals/date/units acro
   assert.equal(await privateWeightDrafts.read('alice'), null);
 });
 
+test('a confirmed weight deletion invalidates the warm list even if the follow-up read fails', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const server = weightServer();
+  let cached;
+  const screen = await mountWeight({
+    onLoaded: (list) => {
+      cached = list;
+    },
+  });
+  t.after(() => act(() => screen.unmount()));
+  await weightPress(screen, 'Log weight');
+  await journalEdit(screen, 'Body weight (lb)', '150');
+  await weightPress(screen, 'Save weight');
+  assert.equal(cached.items.length, 1);
+  await weightPress(screen, 'Weight history');
+  await weightPress(screen, 'Edit weight 2026-10-04 · 150 lb');
+  await weightPress(screen, 'Delete weight measurement');
+  const request = globalThis.fetch;
+  globalThis.fetch = (url, options) =>
+    options.method === 'GET'
+      ? Promise.resolve({ status: 503, json: async () => ({ code: 'unavailable' }) })
+      : request(url, options);
+  await weightPress(screen, 'Confirm delete weight');
+  assert.equal(server.entries[0].measurement, null);
+  assert.equal(cached, null);
+  assert.doesNotMatch(text(screen), /150 lb|No weight measurements yet|Loading weight/);
+  assert.match(text(screen), /Weight history unavailable/);
+  globalThis.fetch = request;
+  await weightPress(screen, 'Reload weight history');
+  assert.equal(cached.items.length, 0);
+  assert.equal(server.commands.length, 2);
+});
+
 test('weight lost response retry uses same operation after relaunch; conflicts retain edits until explicit reapply', async (t) => {
   globalThis.__fitquestSecure.clear();
   const server = weightServer();

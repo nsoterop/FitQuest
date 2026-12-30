@@ -357,8 +357,10 @@ export function journalStore(pool: Pool) {
           if (r.revision !== cmd.expectedRevision) fail('journal_changed');
           if (r.document.version === 2 && cmd.document.version !== 2)
             fail('journal_client_update_required');
-          // Earlier v2 clients save whole documents without the run field.
+          // Older clients save whole documents without optional measurements.
           const document = { ...cmd.document };
+          if (!Object.hasOwn(document, 'effort') && Object.hasOwn(r.document, 'effort'))
+            document.effort = r.document.effort;
           if (!Object.hasOwn(document, 'run') && Object.hasOwn(r.document, 'run'))
             document.run = r.document.run;
           // Older clients omit the instant. Keep it only while the original calendar date/zone remains.

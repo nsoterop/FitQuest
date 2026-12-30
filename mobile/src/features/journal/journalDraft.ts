@@ -1,9 +1,10 @@
 import type { secureSessionStorage } from '../account/secureSessionStorage';
-import type {
-  Journal,
-  JournalCommand,
-  JournalDocument,
-  JournalSource,
+import {
+  validJournalEffort,
+  type Journal,
+  type JournalCommand,
+  type JournalDocument,
+  type JournalSource,
 } from '../../../../backend/src/shared/journalContract';
 export type JournalDraft = {
   key: string;
@@ -50,6 +51,9 @@ export function journalDrafts(storage: ReturnType<typeof secureSessionStorage>) 
       d.key !== k ||
       typeof d.dirty !== 'boolean' ||
       !d.fields ||
+      [d.document, d.baseline, d.journal?.document, d.pending?.document].some(
+        (doc) => doc && Object.hasOwn(doc, 'effort') && !validJournalEffort(doc.effort),
+      ) ||
       !Number.isFinite(d.savedAt)
     )
       throw Error('Journal draft unreadable');

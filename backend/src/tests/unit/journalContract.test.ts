@@ -74,6 +74,29 @@ test('journal validates actual shape and explicit units without enforcing prescr
     }),
   );
 });
+test('session effort is optional and accepts only null or whole numbers from 1 through 10', () => {
+  const document = doc();
+  const command = {
+    kind: 'save',
+    operationId: randomUUID(),
+    journalId: randomUUID(),
+    expectedRevision: 1,
+  };
+  assert(validJournalDocument(document));
+  assert(!journalHasWork(document));
+  for (const effort of [null, 1, 5, 10]) {
+    const rated = { ...document, effort };
+    assert(validJournalDocument(rated));
+    assert(validJournalCommand({ ...command, document: rated }));
+    assert.equal(journalHasWork(rated), effort !== null);
+    assert(!resultLogged(rated.results[0]!));
+  }
+  for (const effort of [0, 11, -1, 1.5, '7', true, undefined, Infinity, NaN, {}]) {
+    const invalid = { ...document, effort };
+    assert(!validJournalDocument(invalid));
+    assert(!validJournalCommand({ ...command, document: invalid }));
+  }
+});
 test('run actuals require positive finite distance, elapsed whole seconds and an explicit unit', () => {
   const base: JournalDocument = { ...doc(), version: 2, results: [] };
   const run = { distance: 3.1, unit: 'mi' as const, elapsedSeconds: 1800, recorded: true };

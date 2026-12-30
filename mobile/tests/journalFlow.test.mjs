@@ -20,6 +20,8 @@ import {
 
 import {
   trainingState,
+  batchDocumentState,
+  emptyFood,
   foodDay,
   JournalScreen,
   journalFixture,
@@ -115,6 +117,171 @@ async function mountJournal(j, extra = {}) {
   return screen;
 }
 
+test('effort stays unset until selected, persists per workout and supports cancel and explicit clearing', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  const server = journalServer(j);
+  const request = globalThis.fetch;
+  globalThis.fetch = (url, options) => {
+    assert.equal(options.headers['X-FitQuest-Effort'], '1');
+    return request(url, options);
+  };
+  let screen = await mountJournal(j);
+  t.after(() => act(() => screen.unmount()));
+  const content = renderedTrainingText(screen);
+  assert.match(
+    content,
+    /Effort · Optional[\s\S]*Not set[\s\S]*1 Easy[\s\S]*10 Very difficult[\s\S]*Notes for your coach/,
+  );
+  assert.equal(server.commands.length, 0);
+  assert(!Object.hasOwn((await privateJournalDrafts.read('alice', j.id)).document, 'effort'));
+  for (let rating = 1; rating <= 10; rating++) {
+    const choice = input(screen, `Effort ${rating} of 10`);
+    assert.equal(choice.props.accessibilityRole, 'radio');
+    assert.equal(choice.props.accessibilityState.checked, false);
+    assert.equal(choice.props.style[0].minWidth, 44);
+    assert.equal(choice.props.style[0].minHeight, 44);
+  }
+  await weightPress(screen, 'Effort 7 of 10');
+  await weightPress(screen, 'Effort 10 of 10');
+  assert.equal(input(screen, 'Effort 7 of 10').props.accessibilityState.checked, false);
+  assert.equal(input(screen, 'Effort 10 of 10').props.accessibilityState.checked, true);
+  assert.match(renderedTrainingText(screen), /Effort 10\/10/);
+  await weightPress(screen, 'Save workout');
+  assert.equal(server.current.document.effort, 10);
+  assert.equal(server.current.document.outcome, 'in_progress');
+  assert.equal(server.current.document.results[0].groups[0].confirmed, false);
+  await weightPress(screen, 'Finish session');
+  assert.equal(server.current.document.outcome, 'finished');
+  assert.equal(server.current.document.effort, 10);
+  await act(() => screen.unmount());
+  screen = await mountJournal(j);
+  assert.match(renderedTrainingText(screen), /Effort 10\/10/);
+  assert.equal(screen.root.findAllByProps({ accessibilityRole: 'radio' }).length, 0);
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Clear effort' }).length, 0);
+  await weightPress(screen, 'Edit log');
+  await weightPress(screen, 'Effort 3 of 10');
+  await weightPress(screen, 'Cancel');
+  assert.match(renderedTrainingText(screen), /Effort 10\/10/);
+  assert.equal(server.commands.length, 2);
+  await weightPress(screen, 'Edit log');
+  await weightPress(screen, 'Clear effort');
+  await weightPress(screen, 'Save changes');
+  assert.equal(server.current.document.effort, null);
+  assert.equal(server.current.document.outcome, 'finished');
+  assert.equal(server.current.document.results[0].groups[0].weight, 40);
+  await act(() => screen.unmount());
+  screen = await mountJournal(j);
+  assert.match(renderedTrainingText(screen), /Not set/);
+  assert.equal(server.commands.length, 3);
+});
+
+test('effort survives an interrupted save, and conflict recovery preserves the edited side', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const j = journalFixture();
+  const server = journalServer(j);
+  let screen = await mountJournal(j);
+  t.after(() => act(() => screen.unmount()));
+  await weightPress(screen, 'Effort 8 of 10');
+  server.lose();
+  await weightPress(screen, 'Save workout');
+  const pending = (await privateJournalDrafts.read('alice', j.id)).pending;
+  assert.equal(pending.document.effort, 8);
+  await act(() => screen.unmount());
+  screen = await mountJournal(j);
+  assert.equal(server.commands[1].operationId, pending.operationId);
+  assert.equal(input(screen, 'Effort 8 of 10').props.accessibilityState.checked, true);
+  await journalEdit(screen, 'Notes for your coach · Optional', 'Local note');
+  server.current.document.effort = 4;
+  server.advance();
+  await weightPress(screen, 'Save changes');
+  assert.match(renderedTrainingText(screen), /Effort: 4\/10/);
+  await weightPress(screen, 'Keep my edits on this version');
+  assert.equal(input(screen, 'Effort 4 of 10').props.accessibilityState.checked, true);
+  await weightPress(screen, 'Save changes');
+  assert.equal(server.current.document.effort, 4);
+  assert.equal(server.current.document.notes, 'Local note');
+  await weightPress(screen, 'Clear effort');
+  server.current.document.effort = 9;
+  server.advance();
+  await weightPress(screen, 'Save changes');
+  await weightPress(screen, 'Keep my edits on this version');
+  await weightPress(screen, 'Save changes');
+  assert.equal(server.current.document.effort, null);
+});
+
+test('an unplanned workout records effort without adding exercise results', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const { JournalHistory } = await import('../src/features/journal/JournalScreen.tsx');
+  const j = journalFixture();
+  j.snapshot = {
+    ...j.snapshot,
+    source: null,
+    session: null,
+    schemaVersion: null,
+    acceptedAt: null,
+    exercises: [],
+  };
+  j.document.results = [];
+  const server = journalServer(j);
+  const request = globalThis.fetch;
+  globalThis.fetch = (url, options) => {
+    const response = (data) => ({ status: 200, json: async () => data });
+    if (new URL(url).pathname === '/workout-journal')
+      return response({ items: [], nextOffset: null });
+    if (options.method === 'POST') {
+      const cmd = JSON.parse(options.body);
+      if (cmd.kind === 'begin') {
+        assert.equal(cmd.source, null);
+        return response({ id: cmd.operationId, journalId: j.id, revision: j.revision });
+      }
+    }
+    return request(url, options);
+  };
+  let screen;
+  await act(async () => {
+    screen = TestRenderer.create(
+      React.createElement(JournalHistory, {
+        userId: 'alice',
+        accessToken: async () => 'alice-token',
+        onBack() {},
+      }),
+    );
+    await flush();
+  });
+  t.after(() => act(() => screen.unmount()));
+  await weightPress(screen, 'Record unplanned workout');
+  await weightPress(screen, 'Effort 5 of 10');
+  await weightPress(screen, 'Finish session');
+  assert.equal(server.current.document.effort, 5);
+  assert.deepEqual(server.current.document.results, []);
+  assert.equal(server.current.document.outcome, 'finished');
+});
+
+test('the effort scale wraps with accessible targets at 320 points and large text', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  globalThis.__fitquestWidth = 320;
+  globalThis.__fitquestFontScale = 2.2;
+  const j = journalFixture();
+  journalServer(j);
+  const screen = await mountJournal(j);
+  t.after(async () => {
+    await act(() => screen.unmount());
+    delete globalThis.__fitquestWidth;
+    delete globalThis.__fitquestFontScale;
+  });
+  const rating = input(screen, 'Effort 10 of 10');
+  assert.equal(rating.parent.props.style.flexWrap, 'wrap');
+  assert.equal(rating.props.style[0].flexBasis, '30%');
+  assert.equal(rating.props.style[0].minWidth, 44);
+  assert.equal(rating.props.style[0].minHeight, 44);
+  await weightPress(screen, 'Effort 10 of 10');
+  assert.equal(input(screen, 'Effort 10 of 10').props.accessibilityState.checked, true);
+  assert.equal(input(screen, 'Clear effort').props.disabled, false);
+  await weightPress(screen, 'Clear effort');
+  assert.match(renderedTrainingText(screen), /Not set/);
+});
+
 test('reviewing collapsed exercises reveals sets without writing and requires an explicit finish', async (t) => {
   globalThis.__fitquestSecure.clear();
   const j = journalFixture();
@@ -131,6 +298,7 @@ test('reviewing collapsed exercises reveals sets without writing and requires an
   assert.equal(server.current.document.outcome, 'finished');
   assert.equal(server.current.document.results[0].groups[0].weight, 40);
   assert.equal(server.current.document.results[1].groups[0].reps, 6);
+  assert(!Object.hasOwn(server.current.document, 'effort'));
 });
 
 test('the performed-date calendar preserves the original instant until a date is chosen', async (t) => {
@@ -387,6 +555,7 @@ test('run-only journal uses Account distance units, keeps the date and stored ru
   assert.match(info, /Keep the effort easy/);
   assert.match(info, /Previously marked incomplete/);
   assert.equal(server.commands.length, 0);
+  await weightPress(screen, 'Effort 6 of 10');
   await journalEdit(screen, 'Elapsed minutes', '21');
   await act(async () => {
     press(screen, 'Finish session');
@@ -402,6 +571,8 @@ test('run-only journal uses Account distance units, keeps the date and stored ru
   assert.equal(server.current.document.performedDate, '2026-10-04');
   assert.equal(server.current.document.results[0].completed, false);
   assert.equal(server.current.document.performedAt, j.document.performedAt);
+  assert.equal(server.current.document.effort, 6);
+  assert.match(renderedTrainingText(screen), /Effort 6\/10/);
   assert.match(renderedTrainingText(screen), /3\.219 km · 21:00 · 6:31 \/km/);
   assert.match(renderedTrainingText(screen), /Target · 3\.219 km/);
   await weightPress(screen, 'Edit log');
@@ -410,6 +581,7 @@ test('run-only journal uses Account distance units, keeps the date and stored ru
   await weightPress(screen, 'Save changes');
   assert.equal(server.current.document.run.elapsedSeconds, 1320);
   assert.equal(server.current.document.run.recorded, true);
+  assert.equal(server.current.document.effort, 6);
   assert.equal(server.current.document.outcome, 'finished');
   await weightPress(screen, 'Edit log');
   assert.match(renderedTrainingText(screen), /Target · 3\.219 km/);
@@ -518,6 +690,7 @@ test('mixed run journal keeps strength, band walks and manually added activity c
   );
   assert.equal(server.commands.length, 0);
   assert.ok(input(screen, 'Dumbbell squat · set 1 · Weight (lb)'));
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Effort 7 of 10' }).length, 1);
   assert.ok(input(screen, 'Completed Lateral band walks'));
   assert.doesNotMatch(renderedTrainingText(screen), /Recovery jog|Jog very gently/);
   assert.match(await exerciseInfoText(screen, j.document.title), /Jog very gently/);
@@ -835,6 +1008,7 @@ test('explicit adjacent supersets each share a card in workout and journal while
   assert.ok(input({ root: card }, `${names[0]} · set 3 · Reps`));
   assert.ok(input({ root: card }, `${names[1]} · set 2 · Weight (lb)`));
   assert.equal(server.commands.length, 0);
+  await weightPress(journal, 'Effort 7 of 10');
   await journalEdit(journal, `${names[0]} · set 1 · Reps`, '7');
   await journalEdit(journal, `${names[1]} · set 1 · Weight (lb)`, '25');
   await act(async () => {
@@ -843,6 +1017,7 @@ test('explicit adjacent supersets each share a card in workout and journal while
     await flush();
   });
   const [squat, pressResult] = server.current.document.results;
+  assert.equal(server.current.document.effort, 7);
   assert.equal(squat.id, rows[0].id);
   assert.equal(pressResult.id, rows[1].id);
   assert.deepEqual(
@@ -1722,6 +1897,65 @@ test('journal drafts survive onboarding cleanup, remain account scoped, support 
   const expanded = { ...d, fields: { large: 'x'.repeat(51000) } };
   await privateJournalDrafts.write('alice', expanded);
   assert.equal((await privateJournalDrafts.read('alice', j.id)).fields.large.length, 51000);
+});
+
+test('Account and Workout history keep Nutrition mounted, reuse the saved list and refresh history in place', async (t) => {
+  resetAuth(alice);
+  globalThis.__fitquestSecure.clear();
+  const { saved } = await batchDocumentState('accepted');
+  const reads = [];
+  let hold, release;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method ?? 'GET', 'GET');
+    const path = new URL(url).pathname;
+    reads.push(path);
+    if (path === '/workout-journal' && hold) await hold;
+    const data = {
+      '/profile': { profile: payload },
+      '/training': saved,
+      '/training/nutrition': { target: null },
+      '/food': emptyFood(),
+      '/food-library': { items: [] },
+      '/workout-journal': {
+        items: [
+          { id: randomUUID(), title: 'Practice lift', performedDate: foodDay, outcome: 'finished' },
+        ],
+        nextOffset: null,
+      },
+    }[path];
+    return { status: 200, json: async () => structuredClone(data) };
+  };
+  const screen = await mount();
+  t.after(() => act(() => screen.unmount()));
+  const tap = (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  await tap('Nutrition');
+  await tap('Saved meals & recipes');
+  await tap('Close saved meals & recipes');
+  const diary = input(screen, 'Change diary date');
+  await tap('Account');
+  await tap('Workout history');
+  assert.match(renderedTrainingText(screen), /Practice lift/);
+  await tap('Account');
+  hold = new Promise((resolve) => (release = resolve));
+  await tap('Workout history');
+  assert.match(renderedTrainingText(screen), /Practice lift/);
+  assert.doesNotMatch(renderedTrainingText(screen), /Loading workout history/);
+  await tap('Account');
+  await tap('Back');
+  await tap('Saved meals & recipes');
+  assert.equal(input(screen, 'Change diary date'), diary);
+  assert.equal(reads.filter((p) => p === '/food').length, 1);
+  assert.equal(reads.filter((p) => p === '/food-library').length, 1);
+  assert.equal(reads.filter((p) => p === '/profile').length, 1);
+  assert.equal(reads.filter((p) => p === '/workout-journal').length, 2);
+  await act(async () => {
+    release();
+    await flush();
+  });
 });
 
 test('journal history is reachable from account before onboarding without generation', async (t) => {

@@ -78,6 +78,70 @@ export async function verifyJournalDatabase(
     };
     return { a, plan, document, history, cmd };
   }
+  await t.test(
+    'effort stays with one session and survives an older client saving the same log',
+    async (t) => {
+      const { a, cmd } = await fresh();
+      assert(cmd.kind === 'begin' && cmd.source);
+      const first = await store.command(a, cmd);
+      const second = await store.command(a, {
+        ...cmd,
+        operationId: randomUUID(),
+        source: { ...cmd.source, sessionIndex: 1 },
+      });
+      const initial = await store.read(a, first.journalId);
+      assert(!Object.hasOwn(initial.document, 'effort'));
+      const app = buildApp(false, { verifyAccount: async () => a, journal: store });
+      t.after(() => app.close());
+      const legacy = { authorization: 'Bearer synthetic', 'x-fitquest-logging': '2' };
+      const modern = { ...legacy, 'x-fitquest-effort': '1' };
+      const url = '/workout-journal/' + initial.id;
+      const command = {
+        kind: 'save' as const,
+        operationId: randomUUID(),
+        journalId: initial.id,
+        expectedRevision: initial.revision,
+        document: { ...initial.document, effort: 10 },
+      };
+      const save = (payload: JournalCommand, headers: Record<string, string> = modern) =>
+        app.inject({ url: '/workout-journal/commands', method: 'POST', headers, payload });
+      const rated = await save(command);
+      assert.equal(rated.statusCode, 200);
+      assert.deepEqual((await save(command)).json(), rated.json());
+      const state = await store.sessionStates(a, cmd.source.planId, cmd.source.revision);
+      assert.equal(state.sessions.find((s) => s.journalId === first.journalId)?.hasWork, true);
+      assert.equal(state.sessions.find((s) => s.journalId === second.journalId)?.hasWork, false);
+      assert(!Object.hasOwn((await store.read(a, second.journalId)).document, 'effort'));
+      const older = (await app.inject({ url, headers: legacy })).json();
+      assert(!Object.hasOwn(older.document, 'effort'));
+      const update = {
+        ...command,
+        operationId: randomUUID(),
+        expectedRevision: older.revision,
+        document: { ...older.document, notes: 'Updated elsewhere' },
+      };
+      assert.equal((await save(update, legacy)).statusCode, 200);
+      const current = (await app.inject({ url, headers: modern })).json();
+      assert.equal(current.document.effort, 10);
+      assert.deepEqual(current.snapshot, initial.snapshot);
+      const clear = {
+        ...update,
+        operationId: randomUUID(),
+        expectedRevision: current.revision,
+        document: { ...current.document, effort: null },
+      };
+      assert.equal((await save(clear, legacy)).statusCode, 409);
+      assert.equal(
+        (await save({ ...clear, document: { ...clear.document, effort: 10.5 } })).statusCode,
+        400,
+      );
+      assert.equal((await save(clear)).statusCode, 200);
+      const saved = await store.read(a, initial.id);
+      assert.equal(saved.document.effort, null);
+      assert.equal(saved.document.notes, 'Updated elsewhere');
+      assert.deepEqual(saved.document.results, initial.document.results);
+    },
+  );
   await t.test('past exercise swaps preserve the snapshot and reject stale clients', async (t) => {
     const { a, cmd } = await fresh();
     const receipt = await store.command(a, cmd);

@@ -42,6 +42,7 @@ type Props = {
   userId?: string;
   onAccount?: () => void;
   trainingRefresh?: number;
+  journalRefresh?: number;
   editingProfile?: SavedProfile;
   onSaved?: () => void;
   onCancel?: () => void;
@@ -55,6 +56,7 @@ function AccountProfileForm({
   userId,
   onAccount,
   trainingRefresh,
+  journalRefresh,
   editingProfile,
   onSaved,
   onCancel,
@@ -345,6 +347,7 @@ function AccountProfileForm({
       return (
         <TrainingScreen
           refreshVersion={trainingRefresh}
+          journalRefresh={journalRefresh}
           onAccount={onAccount}
           key={userId}
           userId={userId}

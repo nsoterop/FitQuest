@@ -9,6 +9,7 @@ import { loadProfile, type SavedProfile } from './profileIntake';
 import { PlanningSettings } from './PlanningSettings';
 import { ProfileIntakeForm } from './ProfileIntakeForm';
 export function AccountView({
+  active = true,
   email,
   userId,
   accessToken,
@@ -19,6 +20,7 @@ export function AccountView({
   onSessionEnded,
   onJournal,
 }: {
+  active?: boolean;
   email: string;
   userId: string;
   accessToken: () => Promise<string>;
@@ -36,7 +38,7 @@ export function AccountView({
     >('account'),
     [profile, setProfile] = useState<SavedProfile | null>(null),
     [error, setError] = useState(''),
-    [loading, setLoading] = useState(false),
+    [loading, setLoading] = useState(true),
     [retry, setRetry] = useState(0);
   const token = useRef(accessToken);
   const [editing, setEditing] = useState(false);
@@ -45,12 +47,12 @@ export function AccountView({
   const ended = useRef(onSessionEnded);
   ended.current = onSessionEnded;
   useEffect(() => {
-    if (view !== 'profile') return;
+    if (!active || view !== 'profile') return;
     const c = new AbortController();
     setLoading(true);
     setError('');
     const timer = setTimeout(() => c.abort(), 75000);
-    let active = true;
+    let live = true;
     void (async () => {
       try {
         const result = await loadProfile(
@@ -58,24 +60,25 @@ export function AccountView({
           c.signal,
           await token.current(),
         );
-        if (!active) return;
+        if (!live) return;
         if ('error' in result) {
           if (result.sessionEnded) ended.current();
           else setError(result.error);
         } else setProfile(result.profile);
       } catch {
-        if (active) setError('Unable to load your profile. Please retry.');
+        if (live) setError('Unable to load your profile. Please retry.');
       } finally {
         clearTimeout(timer);
-        if (active) setLoading(false);
+        if (live) setLoading(false);
       }
     })();
     return () => {
-      active = false;
+      live = false;
       c.abort();
       clearTimeout(timer);
     };
-  }, [view, retry]);
+  }, [active, view, retry]);
+  if (!active) return null;
   if (editing && profile)
     return (
       <ProfileIntakeForm
@@ -86,6 +89,8 @@ export function AccountView({
         onCancel={() => setEditing(false)}
         onSaved={() => {
           setEditing(false);
+          setProfile(null);
+          setLoading(true);
           setRetry((n) => n + 1);
         }}
       />
@@ -199,14 +204,13 @@ export function AccountView({
           <Text accessibilityRole="header" style={ui.title}>
             Saved profile.
           </Text>
-          {loading ? (
-            <Text style={ui.copy}>Loading your profile…</Text>
-          ) : error ? (
+          {!!error && (
             <>
               <Notice error>{error}</Notice>
               <Action label="Retry saved profile" onPress={() => setRetry((n) => n + 1)} />
             </>
-          ) : profile ? (
+          )}
+          {profile ? (
             <>
               {[
                 ['Name', `${profile.firstName} ${profile.lastName}`],
@@ -246,10 +250,19 @@ export function AccountView({
                   <Text style={[ui.item, { flexShrink: 1 }]}>{value}</Text>
                 </View>
               ))}
-              <Action label="Edit profile" onPress={() => setEditing(true)} />
+              <Action
+                label="Edit profile"
+                disabled={loading || !!error}
+                onPress={() => setEditing(true)}
+              />
             </>
           ) : (
-            <Notice>Complete your profile to save these details.</Notice>
+            !error &&
+            (loading ? (
+              <Text style={ui.copy}>Loading your profile…</Text>
+            ) : (
+              <Notice>Complete your profile to save these details.</Notice>
+            ))
           )}
         </>
       )}

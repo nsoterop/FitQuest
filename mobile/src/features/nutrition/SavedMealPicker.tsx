@@ -6,13 +6,12 @@ import {
   amount,
   validLibraryCommand,
   type LibraryBatch,
-  type LibraryItem,
   type LibraryReceipt,
-  type LibraryState,
 } from '../../../../backend/src/shared/foodContract';
 import { pendingMeals } from '../onboarding/onboardingDraftStorage';
 import { operationId } from '../onboarding/onboardingApi';
 import { FoodError, libraryRequest } from './foodApi';
+import type { MealLibrary } from './useMealLibrary';
 
 type Props = {
   userId: string;
@@ -21,6 +20,8 @@ type Props = {
   timeZone: string;
   onBack: () => void;
   onAdded: (date: string) => void;
+  library: MealLibrary;
+  onDiaryChanged: () => void;
   onSessionEnded?: () => void;
 };
 export function SavedMealPicker({
@@ -30,15 +31,20 @@ export function SavedMealPicker({
   timeZone,
   onBack,
   onAdded,
+  library,
+  onDiaryChanged,
   onSessionEnded,
 }: Props) {
-  const [items, setItems] = useState<LibraryItem[] | null>(null);
-  const [selection, setSelection] = useState<Record<string, string>>({});
+  const { items } = library;
+  const [selection, setSelection] = useState<
+    Record<string, { servings: string; revision: number }>
+  >({});
   const [pending, setPending] = useState<LibraryBatch | null>(null);
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
-  const [reload, setReload] = useState(0);
+  const [restored, setRestored] = useState(false);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const controller = useRef<AbortController | null>(null);
   const token = useRef(accessToken);
   const ended = useRef(onSessionEnded);
@@ -68,22 +74,46 @@ export function SavedMealPicker({
     }
   }
   useEffect(() => {
-    void run(async (access, signal) => {
-      const saved = await pendingMeals.read(userId);
-      const result = await libraryRequest<LibraryState>('', undefined, access, signal);
-      if (signal.aborted) return;
-      setItems(result.items);
-      setPending(saved);
-      if (saved)
-        setSelection(Object.fromEntries(saved.items.map((i) => [i.libraryId, String(i.servings)])));
-    });
+    let active = true;
+    setBusy(true);
+    setError('');
+    void pendingMeals
+      .read(userId)
+      .then((saved) => {
+        if (!active) return;
+        setPending(saved);
+        if (saved)
+          setSelection(
+            Object.fromEntries(
+              saved.items.map((i) => [
+                i.libraryId,
+                { servings: String(i.servings), revision: i.expectedRevision },
+              ]),
+            ),
+          );
+        setRestored(true);
+      })
+      .catch(() => {
+        if (active) setError('Could not restore your saved meal request.');
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
     return () => {
+      active = false;
       controller.current?.abort();
       controller.current = null;
     };
-  }, [userId, reload]);
+  }, [userId, restoreAttempt]);
   const selected = (items ?? []).filter((i) => selection[i.id] !== undefined);
-  const valid = selected.length > 0 && selected.every((i) => amount(Number(selection[i.id])));
+  const changed =
+    selected.length !== Object.keys(selection).length ||
+    selected.some((i) => selection[i.id]!.revision !== i.revision);
+  const valid =
+    restored &&
+    !changed &&
+    selected.length > 0 &&
+    selected.every((i) => amount(Number(selection[i.id]!.servings)));
   async function confirm() {
     if (!pending && !valid) return;
     const cmd: LibraryBatch = pending ?? {
@@ -95,7 +125,7 @@ export function SavedMealPicker({
       items: selected.map((i) => ({
         libraryId: i.id,
         expectedRevision: i.revision,
-        servings: Number(selection[i.id]),
+        servings: Number(selection[i.id]!.servings),
       })),
     };
     if (!validLibraryCommand(cmd)) return;
@@ -107,6 +137,7 @@ export function SavedMealPicker({
       }
       let receipt: LibraryReceipt;
       try {
+        onDiaryChanged();
         receipt = await libraryRequest<LibraryReceipt>(
           pending && !missing ? '/operations/' + cmd.operationId : '/commands',
           pending && !missing ? undefined : cmd,
@@ -131,9 +162,9 @@ export function SavedMealPicker({
           setPending(null);
           setMissing(false);
           if (e.code === 'library_changed') {
-            setItems(null);
             setSelection({});
-            setReload((n) => n + 1);
+            library.invalidate();
+            void library.refresh();
           }
         }
         throw e;
@@ -149,13 +180,13 @@ export function SavedMealPicker({
       if (!signal.aborted) onAdded(cmd.date);
     });
   }
-  const locked = busy || !!pending;
+  const locked = !restored || busy || !!pending;
   return (
     <Page
       onBack={onBack}
       backLabel="Back to meal"
       footer={
-        items?.length ? (
+        pending || items?.length ? (
           <View style={ui.actions}>
             <Action
               label={
@@ -171,22 +202,33 @@ export function SavedMealPicker({
     >
       <Text style={ui.title}>Saved meals & recipes.</Text>
       {!!error && <Notice error>{error}</Notice>}
+      {!restored && !busy && (
+        <Action label="Retry restoring request" onPress={() => setRestoreAttempt((n) => n + 1)} />
+      )}
+      {library.error && (
+        <Notice error>
+          {library.error} {items && 'Showing the last saved list.'}
+        </Notice>
+      )}
+      {library.error && <Action label="Retry loading" onPress={() => void library.refresh(true)} />}
+      {changed && !pending && (
+        <>
+          <Notice error>A selected meal changed. Review your selection before adding it.</Notice>
+          <Action label="Clear selection" onPress={() => setSelection({})} />
+        </>
+      )}
       {pending && !missing && (
         <Text style={ui.copy}>
           Check the previous request for {pending.date} before adding more meals.
         </Text>
       )}
       {items === null ? (
-        busy ? (
-          <Text style={ui.copy}>Loading saved meals…</Text>
-        ) : (
-          <Action label="Retry loading" onPress={() => setReload((n) => n + 1)} />
-        )
+        !library.error && <Text style={ui.copy}>Loading saved meals…</Text>
       ) : !items.length ? (
         <Text style={ui.copy}>No saved meals or recipes yet.</Text>
       ) : (
         <>
-          {items.map(({ id, document }) => {
+          {items.map(({ id, document, revision }) => {
             const checked = selection[id] !== undefined;
             return (
               <View
@@ -205,7 +247,7 @@ export function SavedMealPicker({
                     setSelection((current) => {
                       const next = { ...current };
                       if (checked) delete next[id];
-                      else next[id] = String(document.defaultServings);
+                      else next[id] = { servings: String(document.defaultServings), revision };
                       return next;
                     })
                   }
@@ -237,12 +279,15 @@ export function SavedMealPicker({
                       keyboardType="decimal-pad"
                       editable={!locked}
                       style={[ui.input, { width: 104, textAlign: 'center' }]}
-                      value={selection[id]}
+                      value={selection[id]!.servings}
                       onChangeText={(value) =>
-                        setSelection((current) => ({ ...current, [id]: value }))
+                        setSelection((current) => ({
+                          ...current,
+                          [id]: { ...current[id]!, servings: value },
+                        }))
                       }
                     />
-                    {!amount(Number(selection[id])) && (
+                    {!amount(Number(selection[id]!.servings)) && (
                       <Text style={{ color: colors.error }}>
                         Enter a serving size from 0.001 to 100.
                       </Text>

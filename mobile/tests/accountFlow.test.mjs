@@ -456,6 +456,46 @@ test('account navigation preserves intake text, saved profile is read-only, and 
   await act(async () => screen.unmount());
 });
 
+test('saved profile stays readable on return until the current account refresh finishes', async (t) => {
+  resetAuth(alice);
+  globalThis.__fitquestSecure.clear();
+  let hold, release;
+  let profile = payload;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method ?? 'GET', 'GET');
+    if (url.endsWith('/profile') && hold) await hold;
+    return {
+      status: 200,
+      json: async () => (url.endsWith('/profile') ? { profile } : { summary: null, plans: [] }),
+    };
+  };
+  const screen = await mount();
+  t.after(() => act(() => screen.unmount()));
+  const tap = (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  await tap('Account');
+  await tap('Saved profile');
+  assert.match(renderedTrainingText(screen), /Alex Example/);
+  await tap('Account');
+  await tap('Back');
+  hold = new Promise((resolve) => (release = resolve));
+  await tap('Account');
+  await tap('Saved profile');
+  assert.match(renderedTrainingText(screen), /Alex Example/);
+  assert.doesNotMatch(renderedTrainingText(screen), /Loading your profile/);
+  assert.equal(input(screen, 'Edit profile').props.disabled, true);
+  profile = { ...payload, firstName: 'Sam' };
+  await act(async () => {
+    release();
+    await flush();
+  });
+  assert.match(renderedTrainingText(screen), /Sam Example/);
+  assert.equal(input(screen, 'Edit profile').props.disabled, false);
+});
+
 test('recurring permission in Account updates scheduling without generation and reconciles an uncertain reply', async (t) => {
   t.mock.timers.setTime(new Date('2026-10-05T16:00:00Z').getTime());
   globalThis.__fitquestSecure.clear();

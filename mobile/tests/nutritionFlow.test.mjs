@@ -32,7 +32,7 @@ const { NutritionScreen, FoodTrends: _FoodTrends } =
 
 const { privateFoodDrafts } = await import('../src/features/onboarding/onboardingDraftStorage.ts');
 
-const { libraryFromEntry } = await import('../../backend/src/shared/foodContract.ts');
+const { libraryFromEntry, libraryFood } = await import('../../backend/src/shared/foodContract.ts');
 
 const { foodFixture } = await import('../../backend/src/tests/fixtures/foodFixture.ts');
 
@@ -145,6 +145,298 @@ test('Nutrition opens a bottom drawer with serving totals, then keeps ingredient
   await tap('Close saved meals & recipes');
   assert.equal(timing.mock.callCount(), 0);
   assert.deepEqual(posts, []);
+});
+
+test('the drawer and picker reuse the same saved list, refresh once and retain it on failure', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const item = {
+    id: randomUUID(),
+    revision: 1,
+    document: { ...libraryFromEntry(foodFixture()), name: 'Lunch bowl' },
+  };
+  const reads = [];
+  let hold,
+    fail = false;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method, 'GET');
+    const path = new URL(url).pathname;
+    reads.push(path);
+    if (path === '/food-library' && hold) await hold;
+    if (path === '/food-library' && fail)
+      return { status: 503, json: async () => ({ code: 'unavailable' }) };
+    const data =
+      path === '/food-library'
+        ? { items: [item] }
+        : path === '/food'
+          ? emptyFood()
+          : { target: null };
+    return { status: 200, json: async () => structuredClone(data) };
+  };
+  const screen = await mountFood();
+  t.after(() => act(() => screen.unmount()));
+  const tap = (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  const open = () => tap('Saved meals & recipes');
+  const close = () => tap('Close saved meals & recipes');
+  await open();
+  assert.ok(input(screen, 'Lunch bowl · v1'));
+  await close();
+  await open();
+  await close();
+  await tap('Log a meal');
+  await tap('Add from saved meals & recipes');
+  assert.ok(input(screen, 'Lunch bowl'));
+  await tap('Back to meal');
+  await tap('Food diary');
+  assert.equal(reads.filter((path) => path === '/food').length, 1);
+  assert.equal(reads.filter((path) => path === '/food-library').length, 1);
+
+  t.mock.timers.setTime(Date.now() + 30_001);
+  let release;
+  hold = new Promise((resolve) => (release = resolve));
+  await open();
+  assert.ok(input(screen, 'Lunch bowl · v1'));
+  assert.doesNotMatch(text(screen), /Loading your library|Restoring your draft/);
+  await close();
+  await open();
+  assert.equal(reads.filter((path) => path === '/food-library').length, 2);
+  fail = true;
+  await act(async () => {
+    release();
+    await flush();
+  });
+  assert.ok(input(screen, 'Lunch bowl · v1'));
+  assert.match(renderedTrainingText(screen), /Showing the last saved list/);
+  fail = false;
+  item.revision = 2;
+  await tap('Reload library');
+  assert.ok(input(screen, 'Lunch bowl · v2'));
+  assert.doesNotMatch(renderedTrainingText(screen), /Showing the last saved list/);
+  await close();
+  await tap('Log a meal');
+  t.mock.timers.setTime(Date.now() + 30_001);
+  hold = new Promise((resolve) => (release = resolve));
+  await tap('Add from saved meals & recipes');
+  await tap('Lunch bowl');
+  item.revision = 3;
+  await act(async () => {
+    release();
+    await flush();
+  });
+  assert.equal(input(screen, 'Add to diary').props.disabled, true);
+  assert.match(renderedTrainingText(screen), /A selected meal changed/);
+});
+
+test('editing a saved recipe invalidates the shared list, even if the previous read arrives late', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const item = {
+    id: randomUUID(),
+    revision: 1,
+    document: { ...libraryFromEntry(foodFixture()), name: 'Original bowl' },
+  };
+  const diary = nutritionCacheFixture('Original bowl');
+  diary.entries[0].document = libraryFood(item, 1, foodDay, null, 'UTC');
+  const logged = structuredClone(diary.entries[0].document);
+  let diaryReads = 0;
+  let reads = 0,
+    release;
+  const commands = [];
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    const respond = (data) => ({ status: 200, json: async () => structuredClone(data) });
+    if (path === '/food-library/commands') {
+      const cmd = JSON.parse(options.body);
+      commands.push(cmd);
+      item.document = cmd.document;
+      item.revision++;
+      return respond({ id: cmd.operationId, libraryId: item.id, entryId: null });
+    }
+    if (path === '/food-library') {
+      const result = structuredClone({ items: [item] });
+      if (++reads === 2) await new Promise((resolve) => (release = resolve));
+      return respond(result);
+    }
+    if (path === '/food') {
+      diaryReads++;
+      return respond(diary);
+    }
+    return respond({ target: null });
+  };
+  const screen = await mountFood();
+  t.after(() => act(() => screen.unmount()));
+  const tap = (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  await tap('Saved meals & recipes');
+  await tap('Close saved meals & recipes');
+  t.mock.timers.setTime(Date.now() + 30_001);
+  await tap('Saved meals & recipes');
+  await tap('Original bowl · v1');
+  await tap('Edit saved recipe');
+  await act(async () => input(screen, 'Recipe name').props.onChangeText('Updated bowl'));
+  await tap('Save new recipe version');
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].expectedRevision, 1);
+  assert.ok(input(screen, 'Updated bowl · v2'));
+  await act(async () => {
+    release();
+    await flush();
+  });
+  await tap('Close saved meals & recipes');
+  await tap('Saved meals & recipes');
+  assert.ok(input(screen, 'Updated bowl · v2'));
+  assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'Original bowl · v1' }).length, 0);
+  await tap('Close saved meals & recipes');
+  assert.equal(diaryReads, 1, 'only the library changed');
+  await tap('Log a meal');
+  await tap('Add from saved meals & recipes');
+  assert.ok(input(screen, 'Updated bowl'));
+  assert.doesNotMatch(text(screen), /Original bowl/);
+  await tap('Back to meal');
+  await tap('Food diary');
+  await tap('Open Original bowl');
+  assert.match(renderedTrainingText(screen), /Saved recipe version 1/);
+  assert.deepEqual(diary.entries[0].document, logged);
+  assert.equal(diaryReads, 2, 'returning to the expired diary revalidates it once');
+  assert.equal(reads, 3);
+});
+
+test('a late library response cannot populate a different account or reset version', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  let release,
+    reads = 0;
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    const name = options.headers.Authorization === 'Bearer alice-token' ? 'Alice meal' : 'Bob meal';
+    if (path === '/food-library' && ++reads === 2)
+      await new Promise((resolve) => (release = resolve));
+    const data =
+      path === '/food-library'
+        ? {
+            items: [
+              {
+                id: randomUUID(),
+                revision: 1,
+                document: { ...libraryFromEntry(foodFixture()), name },
+              },
+            ],
+          }
+        : path === '/food'
+          ? emptyFood()
+          : { target: null };
+    return { status: 200, json: async () => data };
+  };
+  const screen = await mountFood();
+  t.after(() => act(() => screen.unmount()));
+  const tap = (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  await tap('Saved meals & recipes');
+  assert.ok(input(screen, 'Alice meal · v1'));
+  await act(async () => {
+    for (const listener of globalThis.__fitquestAppStateListeners) listener('active');
+    await flush();
+  });
+  for (const userId of ['bob', 'bob-reset']) {
+    await act(async () => {
+      screen.update(
+        React.createElement(NutritionScreen, {
+          userId,
+          accessToken: async () => userId,
+          onTab() {},
+        }),
+      );
+      await flush();
+    });
+    assert.doesNotMatch(text(screen), /Alice meal|Bob meal/);
+    await tap('Saved meals & recipes');
+    assert.ok(input(screen, 'Bob meal · v1'));
+  }
+  await act(async () => {
+    release();
+    await flush();
+  });
+  assert.doesNotMatch(text(screen), /Alice meal/);
+  assert.ok(input(screen, 'Bob meal · v1'));
+  assert.equal(reads, 4);
+});
+
+test('saving a diary meal refreshes only the library, and deleting it invalidates both diary windows', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const diary = nutritionCacheFixture('Test lunch');
+  const saved = [];
+  const reads = [];
+  const writes = [];
+  globalThis.fetch = async (url, options) => {
+    const request = new URL(url);
+    const path = request.pathname;
+    const reply = (data) => ({ status: 200, json: async () => structuredClone(data) });
+    if (options.method === 'GET') {
+      reads.push(path + request.search);
+      if (path === '/food-library') return reply({ items: saved });
+      if (path === '/food')
+        return reply({
+          ...diary,
+          dates: foodWeek(foodDay, request.searchParams.get('window') ?? undefined),
+        });
+      return reply({ target: null });
+    }
+    const cmd = JSON.parse(options.body);
+    writes.push(cmd.kind);
+    if (cmd.kind === 'saveEntry') {
+      const item = {
+        id: randomUUID(),
+        revision: 1,
+        document: libraryFromEntry(diary.entries[0].document),
+      };
+      saved.push(item);
+      return reply({ id: cmd.operationId, libraryId: item.id, entryId: null });
+    }
+    assert.equal(cmd.kind, 'delete');
+    diary.entries[0].deletedAt = new Date().toISOString();
+    return reply({
+      id: cmd.operationId,
+      status: 'completed',
+      error: null,
+      candidate: null,
+      entryId: cmd.entryId,
+    });
+  };
+  const screen = await mountFood();
+  t.after(() => act(() => screen.unmount()));
+  const tap = (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  await tap('Weekly trends');
+  await tap('Food diary');
+  await tap('Open Test lunch');
+  await tap('Save meal to library');
+  await tap('Confirm save meal to library');
+  await tap('Food diary');
+  await tap('Food diary');
+  await tap('Saved meals & recipes');
+  assert.ok(input(screen, 'Test lunch · v1'));
+  assert.equal(reads.filter((path) => path === '/food-library').length, 2);
+  assert.equal(reads.filter((path) => path.startsWith('/food?')).length, 2);
+  await tap('Close saved meals & recipes');
+  await tap('Open Test lunch');
+  await tap('Delete entry');
+  await tap('Confirm delete entry');
+  assert.doesNotMatch(renderedTrainingText(screen), /Test lunch/);
+  await tap('Weekly trends');
+  assert.equal(reads.filter((path) => path.includes('window=rolling')).length, 2);
+  await tap('Food diary');
+  assert.equal(reads.filter((path) => path.startsWith('/food?')).length, 4);
+  assert.deepEqual(writes, ['saveEntry', 'delete']);
 });
 
 test('saved meal picker adds multiple portions together, preserves the date and returns to the diary', async (t) => {
@@ -276,15 +568,262 @@ test('weekly trends request the seven days ending on the selected date and suppo
   await tap('Weekly trends');
   assert.deepEqual(queries.at(-1), ['2026-10-02', 'rolling']);
   assert.match(renderedTrainingText(screen), /2026-09-26 – 2026-10-02/);
+  const reads = queries.length;
   await tap('Food diary');
-  assert.deepEqual(queries.at(-1), ['2026-10-02', undefined]);
+  assert.match(renderedTrainingText(screen), /Your meals/);
+  await tap('Weekly trends');
+  assert.match(renderedTrainingText(screen), /2026-09-26 – 2026-10-02/);
+  assert.equal(queries.length, reads, 'the two windows remain independently available');
+  await tap('Food diary');
   legacy = true;
+  t.mock.timers.setTime(Date.now() + 30_001);
   await tap('Weekly trends');
   assert.deepEqual(queries.slice(-2), [
     ['2026-10-02', 'rolling'],
     ['2026-10-02', undefined],
   ]);
   assert.match(renderedTrainingText(screen), /Showing the calendar week/);
+});
+
+test('the composer keeps a selected Snack through clarification, lost response and final confirmation', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const state = nutritionCacheFixture('Existing meal');
+  const commands = [];
+  const operations = new Map();
+  let offline = false;
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    const reply = (data) => ({ status: 200, json: async () => structuredClone(data) });
+    if (path === '/training/nutrition') return reply({ target: null });
+    if (path === '/food') return reply(state);
+    if (path.includes('/operations/')) {
+      if (offline) throw Error('Status unavailable');
+      return reply(operations.get(path.split('/').at(-1)));
+    }
+    const command = JSON.parse(options.body);
+    commands.push(command);
+    const operation = {
+      id: command.operationId,
+      status: 'completed',
+      error: null,
+      candidate: null,
+      entryId: null,
+    };
+    if (command.kind === 'save') {
+      operation.entryId = randomUUID();
+      state.entries.push({
+        ...state.entries[0],
+        id: operation.entryId,
+        document: command.document,
+      });
+    } else {
+      assert.equal(command.kind, 'interpret');
+      operation.candidate = command.previousOperation
+        ? {
+            intent: 'consumed',
+            question: null,
+            document: {
+              ...foodFixture(),
+              meal: 'Dinner',
+              name: 'Yogurt bowl',
+              date: command.date,
+              timeZone: command.timeZone,
+            },
+          }
+        : { intent: 'unclear', question: 'What size was the bowl?', document: null };
+    }
+    operations.set(operation.id, operation);
+    if (command.previousOperation) {
+      offline = true;
+      throw Error('Lost response');
+    }
+    return reply(operation);
+  };
+  let screen = await mountFood();
+  t.after(() => act(() => screen.unmount()));
+  const tap = (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  const describe = (value) =>
+    act(async () => {
+      input(screen, 'What I ate').props.onChangeText(value);
+      await flush();
+    });
+  await tap('Log a meal');
+  const category = () => input(screen, 'Meal category').props;
+  assert.equal(category().accessibilityValue.text, 'Other');
+  assert.equal(category().accessibilityState.expanded, false);
+  assert.match(renderedTrainingText(screen), /Consumed date[\s\S]*Meal category[\s\S]*What I ate/);
+  await tap('Meal category');
+  assert.equal(category().accessibilityState.expanded, true);
+  assert.equal(input(screen, 'Other').props.accessibilityState.checked, true);
+  await tap('Snack');
+  assert.equal(category().accessibilityValue.text, 'Snack');
+  assert.equal(category().accessibilityState.expanded, false);
+  assert.equal(commands.length, 0);
+  await describe('A bowl of yogurt');
+  await tap('Review with AI');
+  assert.match(renderedTrainingText(screen), /What size was the bowl/);
+  assert.equal(category().accessibilityValue.text, 'Snack');
+  await act(() => screen.unmount());
+  screen = await mountFood();
+  await tap('Log a meal');
+  assert.equal(category().accessibilityValue.text, 'Snack');
+  await describe('One cup');
+  await tap('Send clarification');
+  assert.equal(category().disabled, true);
+  assert.equal((await privateFoodDrafts.read('alice')).mealCategory, 'Snack');
+  assert.equal(commands[1].previousOperation, commands[0].operationId);
+  assert.equal(commands[1].date, commands[0].date);
+  assert.equal(commands[1].timeZone, commands[0].timeZone);
+  await act(() => screen.unmount());
+  offline = false;
+  screen = await mountFood();
+  const restored = await privateFoodDrafts.read('alice');
+  assert.equal(restored.candidate.candidate.document.meal, 'Dinner');
+  assert.equal(restored.document.meal, 'Snack');
+  assert.equal(commands.length, 2);
+  assert.equal(state.entries.length, 1);
+  assert.match(renderedTrainingText(screen), /Yogurt bowl[\s\S]*Snack/);
+  await tap('Edit values manually');
+  assert.equal(category().accessibilityValue.text, 'Snack');
+  await tap('Food diary');
+  await tap('Log a meal');
+  await tap('Confirm and add to food diary');
+  assert.deepEqual(
+    commands.map((c) => c.kind),
+    ['interpret', 'interpret', 'save'],
+  );
+  assert.equal(commands[2].candidateOperation, commands[1].operationId);
+  assert.equal(commands[2].document.meal, 'Snack');
+  assert.equal(commands[2].document.date, commands[0].date);
+  assert.equal(commands[2].document.timeZone, commands[0].timeZone);
+  assert.match(input(screen, 'Open Yogurt bowl').props.accessibilityValue.text, /^Snack/);
+  assert.equal((await privateFoodDrafts.read('alice')).mealCategory, undefined);
+});
+
+test('every explicit category overrides the proposal, including Other, while untouched entries use the suggestion', async () => {
+  const categories = ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Other'];
+  for (const choice of [...categories, undefined]) {
+    globalThis.__fitquestSecure.clear();
+    const posts = [];
+    globalThis.fetch = async (url, options) => {
+      const path = new URL(url).pathname;
+      const respond = (data) => ({ status: 200, json: async () => structuredClone(data) });
+      if (path === '/training/nutrition') return respond({ target: null });
+      if (path === '/food') return respond(emptyFood());
+      const cmd = JSON.parse(options.body);
+      posts.push(cmd);
+      return respond({
+        id: cmd.operationId,
+        status: 'completed',
+        error: null,
+        entryId: null,
+        candidate: {
+          intent: 'consumed',
+          question: null,
+          document: { ...foodFixture(), date: cmd.date, meal: 'Dinner' },
+        },
+      });
+    };
+    const screen = await mountFood();
+    const tap = (label) =>
+      act(async () => {
+        press(screen, label);
+        await flush();
+      });
+    await tap('Log a meal');
+    if (choice) {
+      await tap('Meal category');
+      const options = screen.root
+        .findAllByType('Pressable')
+        .filter((node) => node.props.accessibilityRole === 'radio');
+      assert.deepEqual(
+        options.map((node) => node.props.accessibilityLabel),
+        categories,
+      );
+      await tap(choice);
+      assert.equal(input(screen, 'Meal category').props.accessibilityValue.text, choice);
+    }
+    await act(() => input(screen, 'What I ate').props.onChangeText('An apple'));
+    await tap('Review with AI');
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].message, 'An apple');
+    const draft = await privateFoodDrafts.read('alice');
+    assert.equal(draft.document.meal, choice ?? 'Dinner');
+    assert.equal(draft.candidate.candidate.document.meal, 'Dinner');
+    await tap('Correct or clarify with AI');
+    assert.equal(input(screen, 'Meal category').props.accessibilityValue.text, choice ?? 'Dinner');
+    await tap('Meal category');
+    await tap('Lunch');
+    await tap('Review current candidate');
+    assert.match(renderedTrainingText(screen), /Lunch/);
+    assert.equal((await privateFoodDrafts.read('alice')).document.meal, 'Lunch');
+    assert.equal(posts.length, 1);
+    await act(() => screen.unmount());
+  }
+});
+
+test('editing a saved meal starts with its category and carries an explicit change through AI and manual save', async (t) => {
+  globalThis.__fitquestSecure.clear();
+  const state = nutritionCacheFixture('Test sandwich');
+  const entry = state.entries[0];
+  const commands = [];
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    const respond = (data) => ({ status: 200, json: async () => structuredClone(data) });
+    if (path === '/training/nutrition') return respond({ target: null });
+    if (path === '/food') return respond(state);
+    const command = JSON.parse(options.body);
+    commands.push(command);
+    if (command.kind === 'save') {
+      entry.revision++;
+      entry.document = command.document;
+    }
+    return respond({
+      id: command.operationId,
+      status: 'completed',
+      error: null,
+      entryId: entry.id,
+      candidate:
+        command.kind === 'save'
+          ? null
+          : {
+              intent: 'consumed',
+              question: null,
+              document: { ...entry.document, meal: 'Breakfast', servings: 2 },
+            },
+    });
+  };
+  const screen = await mountFood();
+  t.after(() => act(() => screen.unmount()));
+  const tap = (label) =>
+    act(async () => {
+      press(screen, label);
+      await flush();
+    });
+  await tap('Open Test sandwich');
+  await tap('Correct this entry with AI');
+  assert.equal(input(screen, 'Meal category').props.accessibilityValue.text, 'Breakfast');
+  await tap('Meal category');
+  await tap('Dinner');
+  await act(() => input(screen, 'What I ate').props.onChangeText('I ate two portions'));
+  await tap('Review with AI');
+  await tap('Edit values manually');
+  assert.equal(input(screen, 'Meal category').props.accessibilityValue.text, 'Dinner');
+  await tap('Meal category');
+  await tap('Lunch');
+  await tap('Save entry changes');
+  assert.equal(commands.length, 2);
+  assert.equal(commands[1].entryId, entry.id);
+  assert.equal(commands[1].expectedRevision, 1);
+  assert.equal(commands[1].candidateOperation, commands[0].operationId);
+  assert.equal(entry.document.meal, 'Lunch');
+  assert.equal(entry.document.servings, 2);
+  assert.equal(state.entries.length, 1);
+  assert.match(input(screen, 'Open Test sandwich').props.accessibilityValue.text, /^Lunch/);
 });
 
 test('nutrition manual entry preserves unknowns, saves once and past-day trends update without completion writes', async (t) => {
@@ -341,7 +880,10 @@ test('nutrition manual entry preserves unknowns, saves once and past-day trends 
   await act(async () => press(screen, 'Change diary date'));
   assert.doesNotMatch(text(screen), /Diary date ·|Today · partial logged intake|No food logged/);
   await act(async () => press(screen, 'Log a meal'));
+  await act(async () => press(screen, 'Meal category'));
+  await act(async () => press(screen, 'Lunch'));
   await act(async () => press(screen, 'Enter manually'));
+  assert.equal(input(screen, 'Meal category').props.accessibilityValue.text, 'Lunch');
   for (const [label, value] of [
     ['Meal name', 'Synthetic lunch'],
     ['Food 1', 'Test sandwich'],
@@ -363,6 +905,7 @@ test('nutrition manual entry preserves unknowns, saves once and past-day trends 
   });
   assert.equal(posts, 1);
   assert.equal(interpretations, 0);
+  assert.equal(state.entries[0].document.meal, 'Lunch');
   assert.equal(state.entries[0].document.items[0].nutrients.carbs.value, null);
   assert.match(text(screen), /420.3|420\.3/);
   assert.match(text(screen), /Fiber: 3\.5 g/);
@@ -605,15 +1148,21 @@ test('food drafts are cleared with account cleanup and never read under a differ
 });
 
 const { FoodLibraryScreen } = await import('../src/features/nutrition/FoodLibraryScreen.tsx');
+const { useMealLibrary } = await import('../src/features/nutrition/useMealLibrary.ts');
 
 const { privateLibraryDrafts } =
   await import('../src/features/onboarding/onboardingDraftStorage.ts');
+
+function LibraryFixture(props) {
+  const library = useMealLibrary(true, props.accessToken, props.onSessionEnded);
+  return React.createElement(FoodLibraryScreen, { ...props, library, onDiaryChanged() {} });
+}
 
 async function mountLibrary(extra = {}) {
   let screen;
   await act(async () => {
     screen = TestRenderer.create(
-      React.createElement(FoodLibraryScreen, {
+      React.createElement(LibraryFixture, {
         userId: 'alice',
         accessToken: async () => 'alice-token',
         onTab: () => {},

@@ -218,6 +218,22 @@ test('logging capability protects v2 writes and reads while preserving v1 journa
     200,
   );
   assert.equal(writes, 2);
+  j.document.effort = 10;
+  const effortHeaders = { ...runHeaders, 'x-fitquest-effort': '1' };
+  const earlier = await read(runHeaders);
+  assert.equal(earlier.statusCode, 200);
+  assert(!Object.hasOwn(earlier.json().document, 'effort'));
+  assert.deepEqual(earlier.json().document.run, run);
+  assert.equal((await read(effortHeaders)).json().document.effort, 10);
+  const write = (headers: Record<string, string>) =>
+    app.inject({ method: 'POST', url: '/workout-journal/commands', headers, payload });
+  assert.equal((await write(runHeaders)).statusCode, 409);
+  assert.equal(writes, 2);
+  assert.equal((await write(effortHeaders)).statusCode, 200);
+  j.document.effort = null;
+  assert.equal((await write(runHeaders)).statusCode, 409);
+  assert.equal((await write(effortHeaders)).statusCode, 200);
+  assert.equal(writes, 4);
 });
 
 test('GET /health returns the public API health contract', async (t) => {

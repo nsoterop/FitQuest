@@ -31,6 +31,7 @@ export function AccountPanel() {
   const [journalOpen, setJournalOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [trainingRefresh, setTrainingRefresh] = useState(0);
+  const [journalRefresh, setJournalRefresh] = useState(0);
   const [confirmation, setConfirmation] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [mode, setMode] = useState<'signIn' | 'signUp'>('signIn');
@@ -350,48 +351,49 @@ export function AccountPanel() {
             accessToken={scope.accessToken}
             onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
           >
-            {journalOpen ? (
+            <View style={ui.screen}>
+              <View
+                style={accountOpen || journalOpen ? { display: 'none' } : ui.screen}
+                accessibilityElementsHidden={accountOpen || journalOpen}
+                importantForAccessibility={
+                  accountOpen || journalOpen ? 'no-hide-descendants' : 'auto'
+                }
+              >
+                <ProfileIntakeForm
+                  trainingRefresh={trainingRefresh}
+                  journalRefresh={journalRefresh}
+                  key={scope.id}
+                  userId={scope.id}
+                  accessToken={scope.accessToken}
+                  onAccount={() => setAccountOpen(true)}
+                  onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
+                />
+              </View>
+              <AccountView
+                active={accountOpen && !journalOpen}
+                userId={scope.id}
+                onJournal={() => setJournalOpen(true)}
+                key={scope.id}
+                email={session.user.email ?? ''}
+                accessToken={scope.accessToken}
+                onBack={() => {
+                  setAccountOpen(false);
+                  setTrainingRefresh((n) => n + 1);
+                }}
+                onSignOut={() => void signOut()}
+                onReset={scope.reset}
+                checkingReset={scope.checking}
+                onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
+              />
               <JournalHistory
+                active={journalOpen}
+                onWorkoutChanged={() => setJournalRefresh((n) => n + 1)}
                 userId={scope.id}
                 accessToken={scope.accessToken}
                 onBack={() => setJournalOpen(false)}
                 onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
               />
-            ) : (
-              <View style={ui.screen}>
-                <View
-                  style={accountOpen ? { display: 'none' } : ui.screen}
-                  accessibilityElementsHidden={accountOpen}
-                  importantForAccessibility={accountOpen ? 'no-hide-descendants' : 'auto'}
-                >
-                  <ProfileIntakeForm
-                    trainingRefresh={trainingRefresh}
-                    key={scope.id}
-                    userId={scope.id}
-                    accessToken={scope.accessToken}
-                    onAccount={() => setAccountOpen(true)}
-                    onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
-                  />
-                </View>
-                {accountOpen && (
-                  <AccountView
-                    userId={scope.id}
-                    onJournal={() => setJournalOpen(true)}
-                    key={scope.id}
-                    email={session.user.email ?? ''}
-                    accessToken={scope.accessToken}
-                    onBack={() => {
-                      setAccountOpen(false);
-                      setTrainingRefresh((n) => n + 1);
-                    }}
-                    onSignOut={() => void signOut()}
-                    onReset={scope.reset}
-                    checkingReset={scope.checking}
-                    onSessionEnded={() => void signOut('Your session ended. Please sign in again.')}
-                  />
-                )}
-              </View>
-            )}
+            </View>
           </AccountUnitPreferences>
         )}
       </AccountDataGate>

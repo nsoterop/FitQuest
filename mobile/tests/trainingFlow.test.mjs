@@ -37,6 +37,7 @@ import {
   reviewUiState,
   fixedFixture,
   batchDocumentState,
+  emptyFood,
   journalFixture,
   journalEdit,
   weightPress,
@@ -3789,8 +3790,13 @@ test('Today and Week show confirmed completion per session and refresh after fin
     sessionIndex: 0,
   };
   let checks = 0,
-    writes = 0;
+    writes = 0,
+    diaryReads = 0;
   globalThis.fetch = async (url, options) => {
+    if (new URL(url).pathname === '/food') {
+      diaryReads++;
+      return { status: 200, json: async () => emptyFood() };
+    }
     if (url.includes('/finished-sessions?')) {
       checks++;
       const query = new URL(url).searchParams;
@@ -3851,6 +3857,9 @@ test('Today and Week show confirmed completion per session and refresh after fin
   const done = (label) => input(screen, label).props.accessibilityValue?.text === 'Finished';
   assert.equal(done('View workout: Skill and strength'), false);
   assert.equal(writes, 0);
+  await weightPress(screen, 'Nutrition');
+  const diary = input(screen, 'Change diary date');
+  await weightPress(screen, 'Today');
   await act(async () => {
     press(screen, 'View workout: Skill and strength');
     await flush();
@@ -3916,6 +3925,9 @@ test('Today and Week show confirmed completion per session and refresh after fin
   });
   assert.equal(done('Session 1 on 2026-10-05'), true);
   assert(checks >= 3);
+  await weightPress(screen, 'Nutrition');
+  assert.equal(input(screen, 'Change diary date'), diary);
+  assert.equal(diaryReads, 1);
 });
 
 test('completion failures are retryable without blocking workouts and foreground rechecks saved outcomes', async (t) => {

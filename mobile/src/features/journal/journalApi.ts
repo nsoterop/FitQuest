@@ -67,6 +67,7 @@ export async function journalRequest<
         'X-FitQuest-Targets': '1',
         'X-FitQuest-Swap': '1',
         'X-FitQuest-Run': '1',
+        'X-FitQuest-Effort': '1',
         'X-FitQuest-Workout-Date': '1',
         ...(command ? { 'Content-Type': 'application/json' } : {}),
       },

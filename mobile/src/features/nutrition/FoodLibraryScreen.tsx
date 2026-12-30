@@ -29,10 +29,10 @@ import {
   type LibraryItem,
   type LibraryCommand,
   type LibraryReceipt,
-  type LibraryState,
   type LibraryDocument,
 } from '../../../../backend/src/shared/foodContract';
 import { libraryRequest, foodRequest, FoodError } from './foodApi';
+import type { MealLibrary } from './useMealLibrary';
 import { RecipeBuilder, recipeInputs, recipeEstimateInputs } from './RecipeBuilder';
 import { privateLibraryDrafts } from '../onboarding/onboardingDraftStorage';
 import { emptyLibraryDraft, type LibraryDraft } from './foodLibraryDraft';
@@ -131,6 +131,8 @@ type Props = {
   onBack: () => void;
   date: string;
   sourceEntry: FoodEntry | null;
+  library: MealLibrary;
+  onDiaryChanged: () => void;
   trigger?: RefObject<View | null>;
 };
 export function FoodLibraryScreen({
@@ -142,10 +144,12 @@ export function FoodLibraryScreen({
   onBack,
   date,
   sourceEntry,
+  library,
+  onDiaryChanged,
   trigger,
 }: Props) {
-  const [items, setItems] = useState<LibraryItem[] | null>(null),
-    [draft, setDraft] = useState<LibraryDraft>(emptyLibraryDraft),
+  const { items } = library;
+  const [draft, setDraft] = useState<LibraryDraft>(emptyLibraryDraft),
     [ready, setReady] = useState(false),
     [view, setView] = useState<'list' | 'detail' | 'edit' | 'log'>('list'),
     [selected, setSelected] = useState<string | null>(null),
@@ -153,10 +157,12 @@ export function FoodLibraryScreen({
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [blocked, setBlocked] = useState(false),
-    [storageError, setStorageError] = useState(false);
+    [storageError, setStorageError] = useState(false),
+    [restoreAttempt, setRestoreAttempt] = useState(0);
   const fallbackTrigger = useRef<View>(null);
   const live = useRef(true),
     running = useRef<AbortController | null>(null),
+    restored = useRef(draft),
     ref = useRef(draft),
     token = useRef(accessToken);
   ref.current = draft;
@@ -178,10 +184,7 @@ export function FoodLibraryScreen({
   }
   async function run(
     fn: (
-      request: <T extends LibraryState | LibraryReceipt>(
-        path: string,
-        body?: unknown,
-      ) => Promise<T>,
+      request: (path: string, body?: unknown) => Promise<LibraryReceipt>,
       token: string,
       signal: AbortSignal,
     ) => Promise<void>,
@@ -197,8 +200,8 @@ export function FoodLibraryScreen({
       const t = await token.current();
       if (!live.current || c.signal.aborted) return;
       await fn(
-        async <T extends LibraryState | LibraryReceipt>(path: string, body?: unknown) => {
-          const v = await libraryRequest<T>(path, body, t, c.signal);
+        async (path: string, body?: unknown) => {
+          const v = await libraryRequest<LibraryReceipt>(path, body, t, c.signal);
           if (!live.current || c.signal.aborted) throw Error();
           return v;
         },
@@ -223,45 +226,44 @@ export function FoodLibraryScreen({
       }
     }
   }
-  async function load() {
-    await run(async (r) => setItems((await r<LibraryState>('')).items));
-  }
   useEffect(() => {
     live.current = true;
+    let active = true;
     void privateLibraryDrafts
       .read(userId)
       .then((d) => {
-        if (!live.current) return;
+        if (!active) return;
         if (d) {
-          change(d);
+          restored.current = d;
+          ref.current = d;
+          setDraft(d);
           setBlocked(!!d.pending);
         }
         setReady(true);
       })
       .catch(() => {
-        if (live.current) {
+        if (active) {
           setStorageError(true);
-          setReady(true);
         }
       });
     return () => {
+      active = false;
       live.current = false;
       running.current?.abort();
     };
-  }, [userId]);
+  }, [userId, restoreAttempt]);
   useEffect(() => {
-    if (ready) {
-      void load();
-    }
-  }, [ready]);
-  useEffect(() => {
-    if (ready) void persist(draft).catch(() => {});
+    if (ready && draft !== restored.current) void persist(draft).catch(() => {});
   }, [draft, ready]);
-  async function received(
-    result: LibraryReceipt,
-    r: <T extends LibraryState | LibraryReceipt>(path: string, body?: unknown) => Promise<T>,
-  ) {
-    const kind = ref.current.pending?.kind;
+  async function received(result: LibraryReceipt) {
+    const command = ref.current.pending;
+    if (!command || command.operationId !== result.id) throw new FoodError('unavailable');
+    const kind = command.kind;
+    if (kind === 'log') onDiaryChanged();
+    else {
+      library.invalidate();
+      void library.refresh();
+    }
     const next = emptyLibraryDraft();
     await persist(next);
     change(next);
@@ -275,7 +277,6 @@ export function FoodLibraryScreen({
           ? 'Saved to your library. No additional food was logged.'
           : 'Saved for future use. Earlier diary entries are unchanged.',
     );
-    setItems((await r<LibraryState>('')).items);
   }
   async function submit(cmd: LibraryCommand) {
     if (busy || blocked || storageError) return;
@@ -293,7 +294,9 @@ export function FoodLibraryScreen({
     setBlocked(true);
     await run(async (r) => {
       try {
-        await received(await r<LibraryReceipt>('/commands', cmd), r);
+        if (cmd.kind === 'log') onDiaryChanged();
+        else library.invalidate();
+        await received(await r('/commands', cmd));
       } catch (e) {
         if (e instanceof FoodError && e.code !== 'unavailable') {
           if (e.code === 'food_candidate_changed' && next.recipe && next.document) {
@@ -305,7 +308,8 @@ export function FoodLibraryScreen({
             });
           } else change({ ...next, pending: null });
           setBlocked(false);
-          if (e.code === 'library_changed') setItems((await r<LibraryState>('')).items);
+          if (e.code === 'library_changed') library.invalidate();
+          if (cmd.kind !== 'log' || e.code === 'library_changed') void library.refresh();
         }
         throw e;
       }
@@ -316,7 +320,7 @@ export function FoodLibraryScreen({
       const cmd = ref.current.pending;
       if (!cmd) return;
       try {
-        await received(await r<LibraryReceipt>(`/operations/${cmd.operationId}`), r);
+        await received(await r(`/operations/${cmd.operationId}`));
       } catch (e) {
         if (e instanceof FoodError && e.code === 'food_operation_missing') {
           setBlocked(false);
@@ -401,7 +405,7 @@ export function FoodLibraryScreen({
     hasDraft = !!doc || !!draft.pending || Object.keys(draft.fields).length > 0;
   const current = draft.editingId ? items?.find((i) => i.id === draft.editingId) : undefined,
     stale = !!current && current.revision !== draft.revision;
-  const disabled = busy || blocked || storageError || !!draft.recipe?.pending;
+  const disabled = !ready || busy || blocked || storageError || !!draft.recipe?.pending;
   function createMeal() {
     change({
       ...emptyLibraryDraft(),
@@ -609,6 +613,11 @@ export function FoodLibraryScreen({
         </Text>
       )}
       {!!error && <Notice error>{error}</Notice>}
+      {library.error && (
+        <Notice error>
+          {library.error} {items && 'Showing the last saved list.'}
+        </Notice>
+      )}
       {!!notice && <Notice>{notice}</Notice>}
       {draft.recipe?.pending && (
         <Action
@@ -620,10 +629,20 @@ export function FoodLibraryScreen({
       )}
       {storageError && (
         <>
-          <Notice error>Couldn’t preserve your draft. Keep this screen open and retry.</Notice>
+          <Notice error>
+            {ready
+              ? 'Couldn’t preserve your draft. Keep this screen open and retry.'
+              : 'Couldn’t restore your library draft. Your saved draft is kept.'}
+          </Notice>
           <Action
-            label="Retry library draft save"
-            onPress={() => void persist(ref.current).catch(() => {})}
+            label={ready ? 'Retry library draft save' : 'Retry restoring library draft'}
+            onPress={() => {
+              if (ready) void persist(ref.current).catch(() => {});
+              else {
+                setStorageError(false);
+                setRestoreAttempt((n) => n + 1);
+              }
+            }}
           />
         </>
       )}
@@ -640,7 +659,7 @@ export function FoodLibraryScreen({
           onPress={() => void submit(draft.pending!)}
         />
       )}
-      {!ready ? (
+      {!ready && !items && !storageError ? (
         <Text style={ui.copy}>Restoring your draft…</Text>
       ) : (
         <>
@@ -687,7 +706,7 @@ export function FoodLibraryScreen({
                 />
               )}
               {items === null ? (
-                <Notice>{busy ? 'Loading your library…' : 'Couldn’t load your library.'}</Notice>
+                library.loading && <Notice>Loading your library…</Notice>
               ) : !items.length ? (
                 <Notice>No saved meals or recipes yet.</Notice>
               ) : (
@@ -719,8 +738,13 @@ export function FoodLibraryScreen({
                   />
                 </>
               )}
-              {(error || !drawer) && (
-                <Action label="Reload library" link busy={busy} onPress={() => void load()} />
+              {(library.error || !drawer || (!items && !library.loading && !busy && !blocked)) && (
+                <Action
+                  label="Reload library"
+                  link
+                  busy={busy || library.loading}
+                  onPress={() => void library.refresh(true)}
+                />
               )}
             </>
           )}

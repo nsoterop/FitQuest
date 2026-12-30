@@ -129,7 +129,7 @@ const native = `export const Image='Image', View='View', Text='Text', TextInput=
     },
     timing(value,config){return {start(done){value.setValue(config.toValue);done?.({finished:true})}}}
   };
-  export const Platform={OS:'ios'}; export const useWindowDimensions=()=>({width:375,height:812,fontScale:(globalThis.__fitquestFontScale??1)});
+  export const Platform={OS:'ios'}; export const useWindowDimensions=()=>({width:globalThis.__fitquestWidth??375,height:812,fontScale:(globalThis.__fitquestFontScale??1)});
   export const StyleSheet={create:x=>x}; export const Keyboard={dismiss(){},addListener(){return {remove(){}}}};
   export const AppState={currentState:'active',addEventListener:(_event,callback)=>{globalThis.__fitquestAppStateListeners.add(callback);return {remove(){globalThis.__fitquestAppStateListeners.delete(callback)}}}};
   export const Linking={addEventListener:(_name,callback)=>{globalThis.__fitquestLinkListener=callback;return {remove(){}}},getInitialURL:async()=>null};`;

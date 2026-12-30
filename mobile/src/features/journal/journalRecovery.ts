@@ -37,6 +37,11 @@ export function reapplyJournalDraft(
   if (!draft.document) return;
   const document = structuredClone(draft.document);
   const prepared = editableJournal(latest, id);
+  const previous = draft.baseline ?? draft.journal?.document;
+  if ((document.effort ?? null) === (previous?.effort ?? null)) {
+    if (prepared.effort === undefined) delete document.effort;
+    else document.effort = prepared.effort;
+  }
   const localRun = document.run ? projectRun(document.run, draft.fields) : null;
   const baseRun = draft.baseline?.run ?? emptyRun;
   const editedRun = localRun?.run ?? emptyRun;

@@ -21,7 +21,7 @@ type Props = {
   accessToken: () => Promise<string>;
   onSessionEnded?: () => void;
   initialList?: WeightList | null;
-  onLoaded?: (list: WeightList) => void;
+  onLoaded?: (list: WeightList | null) => void;
 };
 const description = (e: WeightEntry, unit: WeightUnit) =>
   e.measurement
@@ -173,6 +173,10 @@ function WeightAccount({ userId, accessToken, onSessionEnded, initialList, onLoa
     await run(async (request) => {
       // Durable operation identity precedes dispatch; retries never invent another mutation.
       await persist(next);
+      if (!live.current) return;
+      onLoaded?.(null);
+      setList({ items: [], nextOffset: null });
+      setLoaded(false);
       try {
         await request<WeightReceipt>('/commands', command);
       } catch (e) {
@@ -269,7 +273,9 @@ function WeightAccount({ userId, accessToken, onSessionEnded, initialList, onLoa
           ? `Latest measurement: ${description(latest, unit)}`
           : loaded
             ? 'No weight measurements yet.'
-            : 'Loading weight…'}
+            : error
+              ? 'Weight history unavailable.'
+              : 'Loading weight…'}
       </Text>
       {list.items.length > 1 && (
         <View style={[ui.panel, { alignItems: 'flex-start' }]}>

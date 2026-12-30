@@ -6,6 +6,8 @@ import type {
 } from '../../../../backend/src/shared/foodContract';
 export type FoodDraft = {
   fields?: Record<string, string>;
+  // Only explicit selections and existing diary categories override an AI suggestion.
+  mealCategory?: string;
   message: string;
   document: FoodDocument | null;
   candidate: FoodOperation | null;
@@ -34,6 +36,10 @@ export function foodDrafts(storage: ReturnType<typeof secureSessionStorage>) {
           if (
             typeof v.message === 'string' &&
             v.message.length <= 4000 &&
+            (v.mealCategory === undefined ||
+              (typeof v.mealCategory === 'string' &&
+                !!v.mealCategory.trim() &&
+                v.mealCategory.length <= 50)) &&
             typeof v.date === 'string' &&
             typeof v.timeZone === 'string' &&
             Number.isFinite(v.savedAt) &&

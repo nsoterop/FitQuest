@@ -48,7 +48,7 @@ import {
 } from './journalSets';
 import { acknowledgeJournal, journalProjection, journalSourceKey } from './journalEdits';
 import { JournalRun } from './JournalRun';
-import { JournalConflict, SavedRun } from './JournalDisplay';
+import { JournalConflict, JournalEffort, SavedRun } from './JournalDisplay';
 import { reapplyJournalDraft, selectJournalDraft } from './journalRecovery';
 import {
   emptyRun,
@@ -60,6 +60,7 @@ import {
   type RunField,
 } from './runEdits';
 type Access = {
+  onWorkoutChanged?: () => void;
   userId: string;
   accessToken: () => Promise<string>;
   onSessionEnded?: () => void;
@@ -98,6 +99,7 @@ export function JournalScreen(
   );
 }
 function JournalEditor({
+  onWorkoutChanged,
   userId,
   accessToken,
   onSessionEnded,
@@ -375,6 +377,7 @@ function JournalEditor({
       await persist(d);
       onDevice = true;
       if (live.current) setNotice('Saving…');
+      if (live.current) onWorkoutChanged?.();
       // A durable operation may have committed before its response was lost.
       // Reposting the identical command remains receipt-idempotent on older servers.
       const receipt = await request<JournalReceipt>('/commands', d.pending);
@@ -1339,6 +1342,14 @@ function JournalEditor({
                 onPress={() => setAdding(true)}
               />
             ))}
+          <JournalEffort
+            value={doc.effort ?? null}
+            editable={editable}
+            disabled={blocked}
+            onChange={(effort) => {
+              if (effort !== (doc.effort ?? null)) documentChange({ effort });
+            }}
+          />
           {editable ? (
             <>
               <JournalField
@@ -1374,15 +1385,23 @@ function JournalEditor({
     </Page>
   );
 }
-export function JournalHistory(props: Access) {
+export function JournalHistory(props: Access & { active?: boolean }) {
   return <JournalHistoryAccount key={props.userId} {...props} />;
 }
-function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: Access) {
+function JournalHistoryAccount({
+  userId,
+  accessToken,
+  onSessionEnded,
+  onBack,
+  active = true,
+  onWorkoutChanged,
+}: Access & { active?: boolean }) {
   const zone = useJournalZone();
   const { unit: distanceUnit } = useDistanceUnits();
   const [list, setList] = useState<JournalList>({ items: [], nextOffset: null }),
     [drafts, setDrafts] = useState<JournalDraft[]>([]),
     [error, setError] = useState(''),
+    [loaded, setLoaded] = useState(false),
     [loading, setLoading] = useState(false),
     [selected, setSelected] = useState<{
       journalId?: string;
@@ -1391,8 +1410,10 @@ function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: 
       repeat?: boolean;
     } | null>(null),
     [refresh, setRefresh] = useState(0);
+  const changed = useRef(false);
+  const pageRequest = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (selected) return;
+    if (!active || selected) return;
     const c = new AbortController();
     setLoading(true);
     setError('');
@@ -1408,7 +1429,10 @@ function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: 
     void accessToken()
       .then((t) => journalRequest<JournalList>('', t, c.signal))
       .then((v) => {
-        if (!c.signal.aborted) setList(v);
+        if (!c.signal.aborted) {
+          setList(v);
+          setLoaded(true);
+        }
       })
       .catch((e) => {
         if (!c.signal.aborted) {
@@ -1419,28 +1443,46 @@ function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: 
       .finally(() => {
         if (!c.signal.aborted) setLoading(false);
       });
-    return () => c.abort();
-  }, [userId, selected, refresh]);
+    return () => {
+      c.abort();
+      pageRequest.current?.abort();
+      pageRequest.current = null;
+    };
+  }, [userId, active, selected, refresh]);
   async function more() {
-    if (list.nextOffset === null) return;
+    if (list.nextOffset === null || loading || pageRequest.current) return;
+    const c = new AbortController();
+    pageRequest.current = c;
     setLoading(true);
     try {
       const v = await journalRequest<JournalList>(
         '?offset=' + list.nextOffset,
         await accessToken(),
-        new AbortController().signal,
+        c.signal,
       );
-      setList({ items: [...list.items, ...v.items], nextOffset: v.nextOffset });
+      if (!c.signal.aborted)
+        setList({ items: [...list.items, ...v.items], nextOffset: v.nextOffset });
     } catch (e) {
-      setError('Could not load older workouts.');
+      if (c.signal.aborted) return;
+      if (e instanceof JournalError && e.code === 'session_ended') onSessionEnded?.();
+      else setError('Could not load older workouts.');
     } finally {
-      setLoading(false);
+      if (pageRequest.current === c) {
+        pageRequest.current = null;
+        setLoading(false);
+      }
     }
   }
+  if (!active) return null;
   if (selected)
     return (
       <JournalScreen
         userId={userId}
+        onWorkoutChanged={() => {
+          setList({ items: [], nextOffset: null });
+          setLoaded(false);
+          changed.current = true;
+        }}
         accessToken={accessToken}
         onSessionEnded={onSessionEnded}
         onBack={() => setSelected(null)}
@@ -1448,7 +1490,14 @@ function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: 
       />
     );
   return (
-    <Page onBack={onBack} backLabel="Account">
+    <Page
+      onBack={() => {
+        if (changed.current) onWorkoutChanged?.();
+        changed.current = false;
+        onBack();
+      }}
+      backLabel="Account"
+    >
       <Text accessibilityRole="header" style={ui.title}>
         Workout history.
       </Text>
@@ -1504,7 +1553,10 @@ function JournalHistoryAccount({ userId, accessToken, onSessionEnded, onBack }: 
           </Pressable>
         </View>
       ))}
-      {!list.items.length && !loading && <Text style={ui.copy}>No saved workout logs yet.</Text>}
+      {!loaded && !error && <Text style={ui.copy}>Loading workout history…</Text>}
+      {loaded && !list.items.length && !error && (
+        <Text style={ui.copy}>No saved workout logs yet.</Text>
+      )}
       <Action
         label="Reload workout history"
         secondary

@@ -125,8 +125,9 @@ export function buildApp(
       (legacyLogging || request.headers['x-fitquest-targets'] !== '1');
     const hideSwaps = journalRequest && request.headers['x-fitquest-swap'] !== '1';
     const hideRun = journalRequest && request.headers['x-fitquest-run'] !== '1';
+    const hideEffort = journalRequest && request.headers['x-fitquest-effort'] !== '1';
     const hidePerformedAt = journalRequest && request.headers['x-fitquest-workout-date'] !== '1';
-    if (!hideSwaps && !hideRun && !hidePerformedAt && !hideTargets) return payload;
+    if (!hideSwaps && !hideRun && !hideEffort && !hidePerformedAt && !hideTargets) return payload;
     const value = JSON.parse(payload);
     if (
       (legacyLogging && journalRequest && value?.document?.version === 2) ||
@@ -138,6 +139,7 @@ export function buildApp(
       return JSON.stringify({ code: 'journal_client_update_required' });
     }
     if (hideRun && value?.document) delete value.document.run;
+    if (hideEffort && value?.document) delete value.document.effort;
     if (hidePerformedAt && value?.document) delete value.document.performedAt;
     if (Array.isArray(value?.items))
       for (const item of value.items) {
@@ -813,7 +815,8 @@ export function buildApp(
           (r.headers['x-fitquest-swap'] !== '1' &&
             Array.isArray(r.body.document.results) &&
             r.body.document.results.some((row) => row?.swap)) ||
-          (Object.hasOwn(r.body.document, 'run') && r.headers['x-fitquest-run'] !== '1'))
+          (Object.hasOwn(r.body.document, 'run') && r.headers['x-fitquest-run'] !== '1') ||
+          (Object.hasOwn(r.body.document, 'effort') && r.headers['x-fitquest-effort'] !== '1'))
       )
         throw new OnboardingError(409, 'journal_client_update_required');
       return journal().command(accounts.get(r)!, r.body);

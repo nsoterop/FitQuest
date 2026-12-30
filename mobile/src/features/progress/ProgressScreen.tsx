@@ -25,11 +25,12 @@ type Props = {
   onTab: (tab: MainTab) => void;
   plan?: SavedDocumentPlan | null;
   history: WorkoutProgress | null;
+  journalRefresh?: number;
   onHistory: (history: WorkoutProgress) => void;
   prefs: ProgressPreferences | null;
   onPreferences: (preferences: ProgressPreferences) => void;
   weightList: WeightList | null;
-  onWeightList: (list: WeightList) => void;
+  onWeightList: (list: WeightList | null) => void;
 };
 export type ProgressPreferences = {
   pinned: string[];
@@ -153,6 +154,7 @@ function AccountProgress({
   onTab,
   plan,
   history,
+  journalRefresh,
   onHistory,
   prefs,
   onPreferences,
@@ -217,7 +219,7 @@ function AccountProgress({
       clearTimeout(timer);
       sub.remove();
     };
-  }, [userId, refresh, onHistory]);
+  }, [userId, refresh, onHistory, journalRefresh]);
   async function save(change: Pick<ProgressPreferences, 'pinned' | 'hidden'>) {
     const keys = [...change.pinned, ...change.hidden];
     const titles = { ...prefs?.titles };

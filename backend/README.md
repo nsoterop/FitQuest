@@ -48,6 +48,7 @@ A complete new plan is saved in one accounted generation. Only its overview is r
 
 ### History and diary reads
 
+- `GET /workout-journal/:id` and `POST /workout-journal/commands` use `X-FitQuest-Effort: 1` for optional session effort. Send `document.effort` as a whole number from 1 (easy) to 10 (very difficult), or `null` to clear it. Omission preserves the saved value. Older clients receive the document without this field. Deploy the API before enabling this input on phones.
 - `GET /workout-journal?offset=0` with `X-FitQuest-Run: 1` includes an optional `run` on each history item, for example `"run": {"distance": 2, "unit": "mi"}`. Only finished or completed journals with recorded distance include it. The unit is the saved `mi` or `km`. Follow `nextOffset` for the next page of up to 50 items.
 - `GET /food?date=2026-03-09&timeZone=America%2FNew_York&window=rolling` returns `dates` from March 3 through March 9 inclusive, with entries and day records for that range. Omit `window` for the Monday–Sunday week containing the date. The only supported value is `rolling`. The full range must start on or after January 1, 2000. The time zone determines `today` and each day's `ended` flag. Existing nutrient, deletion and undo rules apply to both views.
 
